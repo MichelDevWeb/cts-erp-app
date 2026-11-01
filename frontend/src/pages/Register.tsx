@@ -9,6 +9,8 @@ import { Label } from '@/components/ui/label'
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
 import { Package2, Loader2, AlertCircle, CheckCircle2 } from 'lucide-react'
 import { LanguageSwitcher } from '@/components/common/LanguageSwitcher'
+import { ThemeToggle } from '@/components/common/ThemeToggle'
+import { toast } from '@/lib/toast'
 
 export function Register() {
   const { t } = useTranslation()
@@ -43,25 +45,31 @@ export function Register() {
       return
     }
 
-    const { error } = await signUp(email, password, fullName)
+    const { error, session } = await signUp(email, password, fullName)
 
     if (error) {
       setErrorMessage(error.message)
       setIsLoading(false)
-    } else {
-      setSuccessMessage(t('auth.accountCreatedVerify'))
+      toast.error(error.message)
+    } else if (session) {
       setIsLoading(false)
-      // Optionally redirect after a delay
-      setTimeout(() => {
-        navigate('/login')
-      }, 3000)
+      toast.success(t('auth.accountCreated', 'Tạo tài khoản thành công!'))
+      navigate('/onboarding', { replace: true })
+    } else {
+      setIsLoading(false)
+      toast.success(t('auth.accountCreatedVerify'))
+      navigate('/login?reason=registered', {
+        state: { email, registered: true },
+        replace: true,
+      })
     }
   }
 
   return (
     <div className="relative min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-50 to-slate-100 dark:from-slate-950 dark:to-slate-900 p-4">
-      {/* Top right language switcher */}
-      <div className="absolute top-4 right-4 z-10">
+      {/* Top right language and theme switchers */}
+      <div className="absolute top-4 right-4 z-10 flex items-center gap-2">
+        <ThemeToggle variant="outline" />
         <LanguageSwitcher variant="outline" />
       </div>
 

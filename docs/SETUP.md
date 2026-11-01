@@ -21,38 +21,51 @@ npm install
 cp .env.example .env.local
 ```
 
-Edit `.env.local`:
+Edit `.env.local` with your Supabase credentials (found in **Project Settings** → **API**):
 
 ```env
-VITE_SUPABASE_URL=https://your-project.supabase.co
-VITE_SUPABASE_ANON_KEY=your-anon-key
+VITE_SUPABASE_URL=https://<your-project-ref>.supabase.co
+VITE_SUPABASE_ANON_KEY=<your-anon-key>
 ```
 
 ### 4. Run Database Migrations
 
-In your Supabase SQL Editor, run these files **in order**:
+In your Supabase **SQL Editor**, run the SQL files **in exact order**:
 
-1. **`database-schema.sql`** - Creates base tables
-2. **`migrations/001_tenant_onboarding_flow.sql`** - Adds onboarding features
+1. **`database-schema.sql`** - Base schema: enums, core tables (`tenants`, `profiles`, `orders`, `invoices`, `shipments`, etc.), and RLS policies.
+2. **`migrations/001_tenant_onboarding_flow.sql`** - Tenant onboarding flow, registration requests, and notifications.
+3. **`migrations/002_fix_tenant_requests_fk.sql`** - Foreign key reference fixes for tenant requests.
+4. **`migrations/003_tenant_lock_unlock.sql`** - Tenant locking/unlocking status and access enforcement.
+5. **`migrations/004_session_timeout_and_reset.sql`** - Inactivity session timeouts and session validation fields.
+6. **`migrations/005_admin_delete_user.sql`** - Secure RPC function allowing admins to delete users.
+7. **`migrations/006_coal_erp_domain_enhancements.sql`** - Coal ERP domain: Product categories, extended products, customer maps, e-invoicing & live shipment tracking.
 
-### 5. Create Super Admin
+### 5. Create Super Admin User
 
-1. In Supabase Dashboard → Authentication → Users
-2. Click "Add user" → "Create new user"
-3. Email: `micheldevweb2020@gmail.com`
-4. Password: `@Ctserp!@@7`
-5. Check "Auto Confirm User"
-6. Click "Create user"
+1. In Supabase Dashboard → **Authentication** → **Users**
+2. Click **Add user** → **Create new user**:
+   - **Email**: `micheldevweb2020@gmail.com` *(or your preferred admin email)*
+   - **Password**: `@Ctserp!@@7` *(or your secure password)*
+   - **Auto Confirm User**: ✅ Check this
+   - Click **Create user**
+3. In SQL Editor, run **`create-super-admin.sql`** (verify the email matches the user created above). This creates the root tenant (`00000000-0000-0000-0000-000000000001`) and assigns the `admin` role to the profile.
 
-Then run `create-super-admin.sql` in SQL Editor.
+### 6. Configure Supabase Auth Settings
 
-### 6. Start Development Server
+In your Supabase Dashboard:
+1. **URL Configuration** (**Authentication** → **URL Configuration**):
+   - **Site URL**: `http://localhost:5173`
+   - **Redirect URLs**: Add `http://localhost:5173/**`
+2. **Email Provider Settings** (**Authentication** → **Providers** → **Email**):
+   - *For local development/testing:* You can uncheck **"Confirm email"** to allow new tenant users to log in immediately upon registration without email verification.
+
+### 7. Start Development Server
 
 ```bash
 npm run dev
 ```
 
-Open http://localhost:5173
+Open [http://localhost:5173](http://localhost:5173) in your browser.
 
 ---
 

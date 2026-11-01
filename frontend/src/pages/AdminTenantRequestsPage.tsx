@@ -35,6 +35,7 @@ import {
   Calendar
 } from 'lucide-react'
 import type { RequestStatus } from '@/types/database.types'
+import { BUSINESS_TYPES } from '@/config/businessModules'
 
 type FilterStatus = 'all' | RequestStatus
 type MainTab = 'requests' | 'tenants'
@@ -42,6 +43,12 @@ type TenantFilter = 'all' | 'active' | 'locked'
 
 export function AdminTenantRequestsPage() {
   const { t } = useTranslation()
+
+  const getBusinessTypeLabel = (typeId?: string | null) => {
+    if (!typeId) return null
+    const found = BUSINESS_TYPES.find((b) => b.id === typeId)
+    return found ? found.title : typeId
+  }
   const [activeTab, setActiveTab] = useState<MainTab>('requests')
   
   // Requests state
@@ -468,9 +475,11 @@ export function AdminTenantRequestsPage() {
                           </div>
                         )}
                         {request.business_type && (
-                          <div className="flex items-center gap-2 text-muted-foreground">
-                            <Briefcase className="h-4 w-4 flex-shrink-0" />
-                            {request.business_type}
+                          <div className="flex items-center gap-2 pt-0.5">
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium bg-primary/10 text-primary border border-primary/20">
+                              <Briefcase className="h-3.5 w-3.5 flex-shrink-0" />
+                              <span>{getBusinessTypeLabel(request.business_type)}</span>
+                            </span>
                           </div>
                         )}
                       </div>
@@ -625,6 +634,14 @@ export function AdminTenantRequestsPage() {
                           <Calendar className="h-3 w-3" />
                           <span>{formatDate(tenant.created_at)}</span>
                         </div>
+                        {tenant.business_type && (
+                          <div className="pt-1">
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-muted text-muted-foreground border">
+                              <Briefcase className="h-3 w-3 text-primary" />
+                              {getBusinessTypeLabel(tenant.business_type)}
+                            </span>
+                          </div>
+                        )}
                       </div>
 
                       {tenant.is_locked ? (

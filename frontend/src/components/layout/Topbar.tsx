@@ -1,4 +1,4 @@
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useLocation } from 'react-router-dom'
 import { useAuth } from '@/hooks/useAuth'
 import { useUIStore } from '@/stores/uiStore'
 import { cn } from '@/lib/utils'
@@ -15,10 +15,12 @@ import {
 import { Menu, LogOut, User, Settings, Building2, KeyRound } from 'lucide-react'
 import { NotificationDropdown } from './NotificationDropdown'
 import { LanguageSwitcher } from '@/components/common/LanguageSwitcher'
+import { ThemeToggle } from '@/components/common/ThemeToggle'
 import { useTranslation } from 'react-i18next'
 
 export function Topbar() {
   const navigate = useNavigate()
+  const location = useLocation()
   const { user, signOut, role, tenantName, isAdmin } = useAuth()
   const { sidebarOpen, toggleSidebar } = useUIStore()
   const { t } = useTranslation()
@@ -88,17 +90,52 @@ export function Topbar() {
           <Menu className="h-5 w-5" />
         </Button>
         
+        {/* Breadcrumbs for easier navigation */}
+        <div className="hidden sm:flex items-center gap-2 text-sm text-muted-foreground">
+          <span className="font-semibold text-foreground/80 hover:text-foreground cursor-pointer" onClick={() => navigate('/dashboard')}>
+            CTS ERP
+          </span>
+          <span>/</span>
+          <span className="capitalize font-medium text-foreground">
+            {location.pathname.startsWith('/dashboard') && 'Bảng điều khiển'}
+            {location.pathname.startsWith('/workflow') && 'Quy trình tác nghiệp'}
+            {location.pathname.startsWith('/orders') && 'Đơn hàng'}
+            {location.pathname.startsWith('/invoices') && 'Hóa đơn & Thuế'}
+            {location.pathname.startsWith('/shipments') && 'Vận chuyển'}
+            {location.pathname.startsWith('/products') && 'Mặt hàng & Sản phẩm'}
+            {location.pathname.startsWith('/categories') && 'Danh mục & Nhóm hàng'}
+            {location.pathname.startsWith('/inventory') && 'Kiểm kê kho bãi'}
+            {location.pathname.startsWith('/customers') && 'Danh bạ khách hàng'}
+            {location.pathname.startsWith('/delivery-map') && 'Bản đồ giao hàng'}
+            {location.pathname.startsWith('/reports') && 'Báo cáo & Thống kê'}
+            {location.pathname.startsWith('/admin') && 'Quản trị hệ thống'}
+          </span>
+        </div>
+
         {/* Tenant Name */}
         {tenantName && (
-          <div className="hidden md:flex items-center gap-2 text-sm text-muted-foreground">
-            <Building2 className="h-4 w-4" />
-            <span>{tenantName}</span>
+          <div className="hidden lg:flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-secondary/80 border border-border text-xs text-muted-foreground font-medium">
+            <Building2 className="h-3.5 w-3.5 text-primary" />
+            <span className="truncate max-w-[150px]">{tenantName}</span>
           </div>
         )}
       </div>
 
       {/* Right side */}
       <div className="flex items-center gap-2">
+        {/* Quick Workflow Guide button */}
+        <Button
+          variant="outline"
+          size="sm"
+          className="hidden md:flex items-center gap-1.5 h-8 text-xs font-medium border-border/80 hover:bg-secondary"
+          onClick={() => navigate('/workflow')}
+        >
+          <span className="inline-block w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+          <span>Hướng dẫn quy trình</span>
+        </Button>
+        {/* Theme Toggle */}
+        <ThemeToggle variant="ghost" />
+
         {/* Language Switcher */}
         <LanguageSwitcher variant="ghost" />
 

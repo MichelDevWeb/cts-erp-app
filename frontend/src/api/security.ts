@@ -249,3 +249,29 @@ export async function getUsersAdmin(): Promise<AdminUserSession[]> {
 
   return []
 }
+
+/**
+ * Delete a user account (Super Admin only).
+ * If user was linked to a tenant, revokes the tenant association and deletes
+ * only the user account, keeping the tenant and all its data intact.
+ */
+export async function deleteUserAdmin(userId: string): Promise<{ success: boolean; message?: string }> {
+  try {
+    const { data, error } = await client.rpc('delete_user_admin', {
+      p_user_id: userId,
+    })
+
+    if (!error && data) {
+      return data as { success: boolean; message?: string }
+    }
+    if (error) throw error
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    if (message.includes('function') && message.includes('delete_user_admin')) {
+      throw new Error('Vui lòng thực thi migration 005 trong Supabase SQL Editor để sử dụng tính năng xóa người dùng.')
+    }
+    throw err
+  }
+
+  return { success: true }
+}

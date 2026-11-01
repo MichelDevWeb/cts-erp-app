@@ -8,6 +8,7 @@ export interface CreateTenantRequestData {
   company_email?: string
   business_type?: string
   description?: string
+  selected_modules?: string[]
 }
 
 export interface TenantRequestWithUser extends TenantRequest {

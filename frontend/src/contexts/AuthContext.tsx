@@ -29,8 +29,8 @@ export interface UseAuthReturn extends AuthState {
   isStaff: boolean
   hasTenant: boolean
   sessionTimeoutMinutes: number
-  signIn: (email: string, password: string) => Promise<{ error: AuthError | null }>
-  signUp: (email: string, password: string, fullName?: string) => Promise<{ error: AuthError | null }>
+  signIn: (email: string, password: string) => Promise<{ error: AuthError | null; profile?: ProfileWithTenant | null }>
+  signUp: (email: string, password: string, fullName?: string) => Promise<{ error: AuthError | null; session?: Session | null; user?: User | null }>
   signOut: (reason?: string) => Promise<void>
   resetPassword: (email: string) => Promise<{ error: AuthError | null }>
   updatePassword: (password: string) => Promise<{ error: AuthError | null }>
@@ -401,6 +401,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           initialized: true,
           error: null,
         })
+        return { error: null, profile }
       } else {
         setState((prev) => ({ ...prev, loading: false }))
       }
@@ -418,23 +419,56 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     sessionStorage.setItem(SESSION_START_KEY, Date.now().toString())
 
-    const { error } = await supabase.auth.signUp({
-      email,
-      password,
-      options: {
-        data: {
-          full_name: fullName,
+    try {
+      const { data, error } = await supabase.auth.signUp({
+        email,
+        password,
+        options: {
+          data: {
+            full_name: fullName,
+          },
         },
-      },
-    })
+      })
 
-    if (error) {
+      if (error) {
+        sessionStorage.removeItem(SESSION_START_KEY)
+        setState((prev) => ({ ...prev, error, loading: false }))
+        return { error, user: null, session: null }
+      }
+
+      // If user was auto-confirmed and active session returned
+      if (data?.session && data?.user) {
+        const profile = await fetchProfile(data.user.id)
+        setState({
+          user: data.user,
+          session: data.session,
+          profile,
+          loading: false,
+          profileLoading: false,
+          initialized: true,
+          error: null,
+        })
+        return { error: null, user: data.user, session: data.session }
+      }
+
+      // Email confirmation is required (session is null)
       sessionStorage.removeItem(SESSION_START_KEY)
-      setState((prev) => ({ ...prev, error, loading: false }))
-    }
+      setState((prev) => ({
+        ...prev,
+        user: null,
+        session: null,
+        loading: false,
+        profileLoading: false,
+        error: null,
+      }))
 
-    return { error }
-  }, [])
+      return { error: null, user: data?.user ?? null, session: null }
+    } catch (err) {
+      sessionStorage.removeItem(SESSION_START_KEY)
+      setState((prev) => ({ ...prev, loading: false }))
+      return { error: err as AuthError, user: null, session: null }
+    }
+  }, [fetchProfile])
 
   const resetPassword = useCallback(async (email: string) => {
     const { error } = await supabase.auth.resetPasswordForEmail(email, {

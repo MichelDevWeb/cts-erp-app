@@ -31,15 +31,25 @@
     "byCreatingAccountAgree": "By creating an account, you agree to our Terms of Service and Privacy Policy."
   },
   "nav": {
-    "main": "Main",
+    "main": "Overview",
+    "sales": "Sales & Orders",
+    "warehouse": "Warehouse & Stock",
+    "delivery": "Clients & Delivery",
+    "reportsGroup": "Reports & Analytics",
     "management": "Management",
     "admin": "Admin",
     "dashboard": "Dashboard",
-    "orders": "Orders",
-    "invoices": "Invoices",
-    "shipments": "Shipments",
-    "customers": "Customers",
-    "products": "Products",
+    "workflow": "Standard Operating Procedure",
+    "orders": "Orders List",
+    "createOrder": "Create Coal Order",
+    "invoices": "Invoices & Tax",
+    "shipments": "Dispatch & Delivery",
+    "customers": "Customer Directory",
+    "deliveryMap": "Map & Restrictions",
+    "products": "Coal Products",
+    "categories": "Categories",
+    "inventory": "Inventory Check",
+    "reports": "Reports & Analytics",
     "tenantRequests": "Tenant Requests",
     "security": "Security & Sessions",
     "profile": "Profile",
@@ -209,7 +219,15 @@
     "resetAllSessionsDesc": "Force sign out all users system-wide immediately. Your own administrative session will remain active.",
     "resetAllSessionsBtn": "Reset All Sessions",
     "usersSessionsTitle": "User Accounts & Session Status",
-    "resetUserSessionBtn": "Reset Session"
+    "resetUserSessionBtn": "Reset Session",
+    "deleteUserBtn": "Delete Account",
+    "deleteUserModalTitle": "Delete User Account",
+    "deleteUserModalDesc": "Confirm tenant revocation and permanent user deletion",
+    "deleteUserWarningTenant": "This user is currently associated with tenant \"{{tenantName}}\". This action will revoke their tenant access and delete ONLY the user account. All tenant data and other team members will remain completely intact.",
+    "deleteUserWarningNoTenant": "This user account will be permanently removed from the system.",
+    "cannotDeleteSelf": "You cannot delete your own administrative account",
+    "confirmDeleteUserBtn": "Confirm Delete Account",
+    "deleteUserSuccess": "Successfully deleted user account \"{{name}}\"."
   },
   "tenantLocked": {
     "title": "Company Account Suspended",
@@ -276,5 +294,11 @@
     "selectLanguage": "Language",
     "vi": "Tiếng Việt",
     "en": "English"
+  },
+  "theme": {
+    "toggle": "Toggle theme",
+    "light": "Light",
+    "dark": "Dark",
+    "system": "System"
   }
 }

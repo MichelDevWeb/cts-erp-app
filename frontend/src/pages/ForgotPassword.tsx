@@ -8,6 +8,8 @@ import { Label } from '@/components/ui/label'
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
 import { Package2, Loader2, AlertCircle, ArrowLeft, Mail, RefreshCw } from 'lucide-react'
 import { LanguageSwitcher } from '@/components/common/LanguageSwitcher'
+import { ThemeToggle } from '@/components/common/ThemeToggle'
+import { toast } from '@/lib/toast'
 
 export function ForgotPassword() {
   const { t } = useTranslation()
@@ -37,9 +39,11 @@ export function ForgotPassword() {
     const { error } = await resetPassword(email.trim())
 
     if (error) {
+      toast.fromError(error)
       setErrorMessage(error.message)
       setIsLoading(false)
     } else {
+      toast.success(t('auth.checkEmailTitle', 'Đã gửi liên kết khôi phục mật khẩu! Vui lòng kiểm tra hộp thư.'))
       setIsLoading(false)
       setIsSubmitted(true)
       setCooldown(60)
@@ -55,8 +59,10 @@ export function ForgotPassword() {
     const { error } = await resetPassword(email.trim())
 
     if (error) {
+      toast.fromError(error)
       setErrorMessage(error.message)
     } else {
+      toast.success(t('auth.checkEmailTitle', 'Đã gửi lại email khôi phục mật khẩu!'))
       setCooldown(60)
     }
     setIsLoading(false)
@@ -64,8 +70,9 @@ export function ForgotPassword() {
 
   return (
     <div className="relative min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-50 to-slate-100 dark:from-slate-950 dark:to-slate-900 p-4">
-      {/* Top right language switcher */}
-      <div className="absolute top-4 right-4 z-10">
+      {/* Top right language and theme switchers */}
+      <div className="absolute top-4 right-4 z-10 flex items-center gap-2">
+        <ThemeToggle variant="outline" />
         <LanguageSwitcher variant="outline" />
       </div>
 

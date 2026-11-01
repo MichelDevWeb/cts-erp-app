@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
 import { Lock, LogOut, RefreshCw, AlertCircle, Building2 } from 'lucide-react'
 import { LanguageSwitcher } from '@/components/common/LanguageSwitcher'
+import { ThemeToggle } from '@/components/common/ThemeToggle'
 
 export function TenantLockedScreen() {
   const { t } = useTranslation()
@@ -11,8 +12,9 @@ export function TenantLockedScreen() {
 
   return (
     <div className="relative min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-50 to-slate-100 dark:from-slate-950 dark:to-slate-900 p-4">
-      {/* Top right language switcher */}
-      <div className="absolute top-4 right-4 z-10">
+      {/* Top right language and theme switchers */}
+      <div className="absolute top-4 right-4 z-10 flex items-center gap-2">
+        <ThemeToggle variant="outline" />
         <LanguageSwitcher variant="outline" />
       </div>
 

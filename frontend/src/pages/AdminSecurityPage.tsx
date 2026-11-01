@@ -7,10 +7,12 @@ import {
   resetUserSession,
   resetAllSessions,
   getUsersAdmin,
+  deleteUserAdmin,
   checkMigration004Applied,
   type SessionConfig,
   type AdminUserSession,
 } from '@/api/security'
+import { toast } from '@/lib/toast'
 import { formatDate } from '@/lib/formatters'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -29,6 +31,7 @@ import {
   Building2,
   KeyRound,
   Sparkles,
+  Trash2,
 } from 'lucide-react'
 
 const TIMEOUT_PRESETS = [
@@ -65,6 +68,17 @@ export function AdminSecurityPage() {
 
   // Single user reset modal
   const [userResetModal, setUserResetModal] = useState<{
+    open: boolean
+    user: AdminUserSession | null
+    submitting: boolean
+  }>({
+    open: false,
+    user: null,
+    submitting: false,
+  })
+
+  // Delete user confirmation modal
+  const [deleteUserModal, setDeleteUserModal] = useState<{
     open: boolean
     user: AdminUserSession | null
     submitting: boolean
@@ -170,6 +184,26 @@ export function AdminSecurityPage() {
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Lỗi khi đặt lại phiên người dùng')
       setUserResetModal(prev => ({ ...prev, submitting: false }))
+    }
+  }
+
+  // Handle Delete User with Tenant Revocation
+  const handleConfirmDeleteUser = async () => {
+    if (!deleteUserModal.user) return
+
+    setDeleteUserModal(prev => ({ ...prev, submitting: true }))
+    setError(null)
+    try {
+      await deleteUserAdmin(deleteUserModal.user.id)
+      const targetName = deleteUserModal.user.full_name || deleteUserModal.user.email || 'Người dùng'
+      toast.success(
+        t('admin.deleteUserSuccess', `Đã xóa tài khoản "${targetName}" thành công.`, { name: targetName })
+      )
+      setDeleteUserModal({ open: false, user: null, submitting: false })
+      await loadData()
+    } catch (err) {
+      toast.fromError(err, 'Lỗi khi xóa tài khoản người dùng')
+      setDeleteUserModal(prev => ({ ...prev, submitting: false }))
     }
   }
 
@@ -572,21 +606,50 @@ export function AdminSecurityPage() {
                         </td>
 
                         <td className="py-3 px-4 text-right">
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            className="h-8 text-xs font-medium hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200 dark:hover:bg-rose-950/40 dark:hover:text-rose-300 dark:hover:border-rose-800 transition-colors"
-                            onClick={() =>
-                              setUserResetModal({
-                                open: true,
-                                user: u,
-                                submitting: false,
-                              })
-                            }
-                          >
-                            <RotateCcw className="mr-1.5 h-3.5 w-3.5" />
-                            {t('admin.resetUserSessionBtn', 'Đặt lại phiên')}
-                          </Button>
+                          <div className="flex items-center justify-end gap-1.5">
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              className="h-8 text-xs font-medium hover:bg-amber-50 hover:text-amber-700 hover:border-amber-300 dark:hover:bg-amber-950/40 dark:hover:text-amber-300 dark:hover:border-amber-800 transition-colors"
+                              onClick={() =>
+                                setUserResetModal({
+                                  open: true,
+                                  user: u,
+                                  submitting: false,
+                                })
+                              }
+                              title={t('admin.resetUserSessionBtn', 'Đặt lại phiên')}
+                            >
+                              <RotateCcw className="mr-1.5 h-3.5 w-3.5" />
+                              {t('admin.resetUserSessionBtn', 'Đặt lại phiên')}
+                            </Button>
+
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              disabled={isSelf}
+                              className={`h-8 text-xs font-medium transition-colors ${
+                                isSelf
+                                  ? 'opacity-40 cursor-not-allowed text-muted-foreground'
+                                  : 'text-rose-600 border-rose-200 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-300 dark:text-rose-400 dark:border-rose-900/60 dark:hover:bg-rose-950/50 dark:hover:text-rose-300 dark:hover:border-rose-800'
+                              }`}
+                              onClick={() =>
+                                setDeleteUserModal({
+                                  open: true,
+                                  user: u,
+                                  submitting: false,
+                                })
+                              }
+                              title={
+                                isSelf
+                                  ? t('admin.cannotDeleteSelf', 'Không thể tự xóa tài khoản của chính mình')
+                                  : t('admin.deleteUserBtn', 'Xóa tài khoản')
+                              }
+                            >
+                              <Trash2 className="mr-1.5 h-3.5 w-3.5" />
+                              {t('admin.deleteUserBtn', 'Xóa tài khoản')}
+                            </Button>
+                          </div>
                         </td>
                       </tr>
                     )
@@ -706,6 +769,113 @@ export function AdminSecurityPage() {
                   </>
                 ) : (
                   'Đặt lại phiên'
+                )}
+              </Button>
+            </div>
+          </Card>
+        </div>
+      )}
+
+      {/* Modal 3: Delete User Confirmation with Tenant Revocation Notice */}
+      {deleteUserModal.open && deleteUserModal.user && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-in fade-in duration-200">
+          <Card className="w-full max-w-md shadow-2xl border-0 overflow-hidden">
+            <CardHeader className="bg-rose-50 dark:bg-rose-950/40 pb-4 border-b border-rose-100 dark:border-rose-900/40">
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 rounded-full bg-rose-100 text-rose-600 dark:bg-rose-900/60 dark:text-rose-300 ring-4 ring-rose-50 dark:ring-rose-950/20">
+                  <Trash2 className="h-5 w-5" />
+                </div>
+                <div>
+                  <CardTitle className="text-lg font-bold text-rose-950 dark:text-rose-200">
+                    {t('admin.deleteUserModalTitle', 'Xóa tài khoản người dùng')}
+                  </CardTitle>
+                  <CardDescription className="text-xs text-rose-800/80 dark:text-rose-300/80">
+                    {t('admin.deleteUserModalDesc', 'Xác nhận thu hồi liên kết doanh nghiệp và xóa tài khoản vĩnh viễn')}
+                  </CardDescription>
+                </div>
+              </div>
+            </CardHeader>
+
+            <CardContent className="pt-4 space-y-3.5">
+              {/* Target User Info Summary */}
+              <div className="p-3 rounded-lg bg-muted/60 border border-border/60 space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs text-muted-foreground">Người dùng:</span>
+                  <span className="text-xs font-semibold text-foreground">
+                    {deleteUserModal.user.full_name || 'Chưa cập nhật tên'}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-xs text-muted-foreground">Email:</span>
+                  <span className="text-xs font-mono text-foreground">
+                    {deleteUserModal.user.email || deleteUserModal.user.id}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-xs text-muted-foreground">Vai trò:</span>
+                  <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border capitalize ${getRoleBadgeClass(deleteUserModal.user.role)}`}>
+                    {deleteUserModal.user.role}
+                  </span>
+                </div>
+              </div>
+
+              {/* Specific Tenant Revocation vs No-Tenant Box */}
+              {deleteUserModal.user.tenant_name ? (
+                <div className="p-3.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-300/80 dark:border-amber-800 space-y-2">
+                  <div className="flex items-start gap-2 text-amber-900 dark:text-amber-200">
+                    <Building2 className="h-4 w-4 mt-0.5 flex-shrink-0 text-amber-600 dark:text-amber-400" />
+                    <div className="text-xs leading-relaxed">
+                      <p className="font-semibold mb-1">
+                        Thu hồi liên kết doanh nghiệp: <span className="underline decoration-amber-500">{deleteUserModal.user.tenant_name}</span>
+                      </p>
+                      <p className="text-amber-800/90 dark:text-amber-300/90">
+                        {t(
+                          'admin.deleteUserWarningTenant',
+                          `Tài khoản đang liên kết với doanh nghiệp "${deleteUserModal.user.tenant_name}". Thao tác này sẽ thu hồi quyền truy cập (revoke tenant) và chỉ xóa tài khoản người dùng, toàn bộ dữ liệu của doanh nghiệp sẽ được giữ nguyên vẹn.`,
+                          { tenantName: deleteUserModal.user.tenant_name }
+                        )}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="pt-1.5 border-t border-amber-200 dark:border-amber-900/60 text-[11px] text-amber-700 dark:text-amber-300 flex items-center gap-1.5">
+                    <ShieldAlert className="h-3.5 w-3.5 flex-shrink-0 text-amber-600" />
+                    <span>Doanh nghiệp và dữ liệu kinh doanh sẽ <strong>KHÔNG</strong> bị xóa.</span>
+                  </div>
+                </div>
+              ) : (
+                <div className="p-3 rounded-lg bg-rose-50/70 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/40 text-xs text-rose-800 dark:text-rose-300 leading-relaxed">
+                  {t('admin.deleteUserWarningNoTenant', 'Tài khoản người dùng này sẽ bị xóa vĩnh viễn khỏi hệ thống.')}
+                </div>
+              )}
+
+              <p className="text-xs text-muted-foreground leading-relaxed">
+                Hành động này là vĩnh viễn và không thể hoàn tác sau khi đã xác nhận.
+              </p>
+            </CardContent>
+
+            <div className="p-4 bg-muted/40 border-t flex justify-end gap-2.5">
+              <Button
+                variant="outline"
+                onClick={() => setDeleteUserModal({ open: false, user: null, submitting: false })}
+                disabled={deleteUserModal.submitting}
+              >
+                {t('common.cancel', 'Hủy')}
+              </Button>
+              <Button
+                variant="destructive"
+                onClick={handleConfirmDeleteUser}
+                disabled={deleteUserModal.submitting}
+              >
+                {deleteUserModal.submitting ? (
+                  <>
+                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                    Đang xóa...
+                  </>
+                ) : (
+                  <>
+                    <Trash2 className="mr-2 h-4 w-4" />
+                    {t('admin.confirmDeleteUserBtn', 'Xác nhận xóa tài khoản')}
+                  </>
                 )}
               </Button>
             </div>

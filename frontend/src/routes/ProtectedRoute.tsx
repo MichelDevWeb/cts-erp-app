@@ -42,7 +42,7 @@ export function ProtectedRoute({
   requireTenant = true,
   requireAdmin = false 
 }: ProtectedRouteProps) {
-  const { user, loading, isGuest, isAdmin, hasTenant, profile, refreshProfile, signOut } = useAuth()
+  const { user, loading, isAdmin, hasTenant, profile, refreshProfile, signOut } = useAuth()
   const location = useLocation()
 
   // Still loading auth state
@@ -65,8 +65,8 @@ export function ProtectedRoute({
     )
   }
 
-  // Guest without tenant - redirect to onboarding
-  if (requireTenant && isGuest && !hasTenant) {
+  // User without tenant (and not an admin) - redirect to onboarding
+  if (requireTenant && !hasTenant && !isAdmin) {
     return <Navigate to="/onboarding" replace />
   }
 
@@ -83,9 +83,9 @@ export function ProtectedRoute({
   return <>{children}</>
 }
 
-// Route that only allows guests (for onboarding page)
+// Route for onboarding page (accessible to users who don't have a tenant yet)
 export function GuestOnlyRoute({ children }: { children: React.ReactNode }) {
-  const { user, loading, isGuest, hasTenant, profile, refreshProfile, signOut } = useAuth()
+  const { user, loading, hasTenant, isAdmin, profile, refreshProfile, signOut } = useAuth()
   const location = useLocation()
 
   // Still loading auth state
@@ -108,8 +108,8 @@ export function GuestOnlyRoute({ children }: { children: React.ReactNode }) {
     )
   }
 
-  // Not a guest or already has tenant - redirect to dashboard
-  if (!isGuest || hasTenant) {
+  // If already has tenant or is admin - redirect to dashboard
+  if (hasTenant || isAdmin) {
     return <Navigate to="/dashboard" replace />
   }
 
@@ -148,3 +148,59 @@ export function AdminRoute({ children }: { children: React.ReactNode }) {
 
   return <>{children}</>
 }
+
+interface PublicOnlyRouteProps {
+  children: React.ReactNode
+  allowPasswordRecovery?: boolean
+}
+
+// Route that only allows unauthenticated visitors (login, register, forgot-password, reset-password)
+export function PublicOnlyRoute({ children, allowPasswordRecovery = false }: PublicOnlyRouteProps) {
+  const { user, loading, hasTenant, isAdmin } = useAuth()
+  const location = useLocation()
+
+  // Still loading auth state
+  if (loading) {
+    return <LoadingScreen />
+  }
+
+  // If password recovery is allowed, let recovery flows through even if user/session exists
+  if (allowPasswordRecovery) {
+    const hash = window.location.hash
+    const searchParams = new URLSearchParams(window.location.search)
+    const isRecoveryFlow =
+      hash.includes('type=recovery') ||
+      hash.includes('access_token') ||
+      searchParams.has('code')
+
+    if (isRecoveryFlow) {
+      return <>{children}</>
+    }
+  }
+
+  // If user is authenticated, redirect to target path or appropriate landing
+  if (user) {
+    const stateFrom = (location.state as { from?: { pathname: string; search?: string } } | null)?.from
+    const searchParams = new URLSearchParams(location.search)
+    const redirectParam = searchParams.get('redirect') || searchParams.get('returnUrl')
+
+    let targetPath = '/dashboard'
+
+    if (stateFrom?.pathname && stateFrom.pathname !== '/login') {
+      if (hasTenant || isAdmin || stateFrom.pathname === '/onboarding') {
+        targetPath = `${stateFrom.pathname}${stateFrom.search || ''}`
+      } else {
+        targetPath = '/onboarding'
+      }
+    } else if (redirectParam && redirectParam.startsWith('/')) {
+      targetPath = redirectParam
+    } else if (!hasTenant && !isAdmin) {
+      targetPath = '/onboarding'
+    }
+
+    return <Navigate to={targetPath} replace />
+  }
+
+  return <>{children}</>
+}
+

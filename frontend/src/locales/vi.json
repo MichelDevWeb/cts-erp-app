@@ -31,15 +31,25 @@
     "byCreatingAccountAgree": "Khi tạo tài khoản, bạn đồng ý với Điều khoản dịch vụ và Chính sách bảo mật của chúng tôi."
   },
   "nav": {
-    "main": "Chính",
+    "main": "Tổng quan",
+    "sales": "Bán hàng & Đơn",
+    "warehouse": "Kho bãi & Sản phẩm",
+    "delivery": "Khách hàng & Tuyến giao",
+    "reportsGroup": "Báo cáo & Thống kê",
     "management": "Quản lý",
-    "admin": "Quản trị",
+    "admin": "Quản trị hệ thống",
     "dashboard": "Bảng điều khiển",
-    "orders": "Đơn hàng",
-    "invoices": "Hóa đơn",
-    "shipments": "Vận chuyển",
-    "customers": "Khách hàng",
-    "products": "Sản phẩm",
+    "workflow": "Quy trình tác nghiệp",
+    "orders": "Danh sách đơn hàng",
+    "createOrder": "Lập đơn bán hàng",
+    "invoices": "Hóa đơn & Thuế",
+    "shipments": "Điều phối vận chuyển",
+    "customers": "Danh bạ khách hàng",
+    "deliveryMap": "Bản đồ tuyến giao hàng",
+    "products": "Mặt hàng & Sản phẩm",
+    "categories": "Loại sản phẩm & Nhóm",
+    "inventory": "Quản lý tồn kho",
+    "reports": "Báo cáo & Thống kê",
     "tenantRequests": "Yêu cầu đăng ký",
     "security": "Bảo mật & Phiên",
     "profile": "Hồ sơ cá nhân",
@@ -209,7 +219,15 @@
     "resetAllSessionsDesc": "Buộc tất cả người dùng hệ thống đăng xuất ngay lập tức. Phiên làm việc của bạn vẫn được giữ nguyên.",
     "resetAllSessionsBtn": "Đặt lại tất cả các phiên",
     "usersSessionsTitle": "Danh sách Tài khoản & Trạng thái Phiên",
-    "resetUserSessionBtn": "Đặt lại phiên"
+    "resetUserSessionBtn": "Đặt lại phiên",
+    "deleteUserBtn": "Xóa tài khoản",
+    "deleteUserModalTitle": "Xóa tài khoản người dùng",
+    "deleteUserModalDesc": "Xác nhận thu hồi liên kết doanh nghiệp và xóa tài khoản vĩnh viễn",
+    "deleteUserWarningTenant": "Tài khoản đang liên kết với doanh nghiệp \"{{tenantName}}\". Thao tác này sẽ thu hồi quyền truy cập (revoke tenant) và chỉ xóa tài khoản người dùng, toàn bộ dữ liệu của doanh nghiệp sẽ được giữ nguyên vẹn.",
+    "deleteUserWarningNoTenant": "Tài khoản người dùng này sẽ bị xóa vĩnh viễn khỏi hệ thống.",
+    "cannotDeleteSelf": "Không thể tự xóa tài khoản của chính mình",
+    "confirmDeleteUserBtn": "Xác nhận xóa tài khoản",
+    "deleteUserSuccess": "Đã xóa tài khoản \"{{name}}\" thành công."
   },
   "tenantLocked": {
     "title": "Tài khoản doanh nghiệp đã bị khoá",
@@ -276,5 +294,11 @@
     "selectLanguage": "Ngôn ngữ",
     "vi": "Tiếng Việt",
     "en": "English"
+  },
+  "theme": {
+    "toggle": "Chuyển giao diện",
+    "light": "Sáng",
+    "dark": "Tối",
+    "system": "Hệ thống"
   }
 }

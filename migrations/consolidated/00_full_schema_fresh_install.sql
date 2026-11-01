@@ -1,0 +1,1388 @@
+-- =============================================================================
+-- CTS ERP App - Full Consolidated Database Schema (Fresh Install)
+-- =============================================================================
+-- This master script sets up the entire database from scratch for a new Supabase project:
+-- 1. Extensions & Enums
+-- 2. Master Tables & Column Extensions (Tenancy, Identity, Coal ERP, E-Invoices, Logistics)
+-- 3. Views
+-- 4. Triggers & Helper Functions (RLS tenant_id, is_admin, timestamp automations)
+-- 5. Stored Procedures (Onboarding, Session Timeout, Tenant Lock, Soft/Hard User Cleanup)
+-- 6. Indexes & Row Level Security (RLS) Policies (including Public Live Tracking)
+-- 7. Storage Bucket ('delivery-proofs')
+-- 8. Default System Seed Data
+-- =============================================================================
+
+-- =============================================================================
+-- 1. EXTENSIONS
+-- =============================================================================
+CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
+
+-- =============================================================================
+-- 2. CUSTOM TYPES (ENUMS)
+-- =============================================================================
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'user_role') THEN
+    CREATE TYPE user_role AS ENUM ('admin', 'manager', 'staff', 'guest', 'customer');
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'order_status') THEN
+    CREATE TYPE order_status AS ENUM ('draft', 'confirmed', 'shipped', 'completed', 'canceled');
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'invoice_status') THEN
+    CREATE TYPE invoice_status AS ENUM ('draft', 'issued', 'paid', 'void');
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'shipment_status') THEN
+    CREATE TYPE shipment_status AS ENUM ('pending', 'in_transit', 'delivered');
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'request_status') THEN
+    CREATE TYPE request_status AS ENUM ('pending', 'approved', 'rejected', 'accepted');
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'notification_type') THEN
+    CREATE TYPE notification_type AS ENUM (
+      'tenant_request_submitted',
+      'tenant_request_approved',
+      'tenant_request_rejected',
+      'tenant_created',
+      'role_updated',
+      'system'
+    );
+  END IF;
+END $$;
+
+-- =============================================================================
+-- 3. CORE HELPER FUNCTIONS
+-- =============================================================================
+CREATE OR REPLACE FUNCTION public.update_updated_at()
+RETURNS TRIGGER AS $$
+BEGIN
+  NEW.updated_at = now();
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE OR REPLACE FUNCTION public.is_admin()
+RETURNS boolean
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM public.profiles
+    WHERE id = auth.uid() AND role = 'admin'
+  );
+$$;
+
+-- =============================================================================
+-- 4. TABLES CREATION
+-- =============================================================================
+
+-- -----------------------------------------------------------------------------
+-- 4.1. Tenants (Doanh Nghiệp / Kho Bãi)
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.tenants (
+  id uuid PRIMARY KEY DEFAULT uuid_generate_v4(),
+  name text NOT NULL,
+  is_locked boolean DEFAULT false NOT NULL,
+  locked_at timestamptz,
+  locked_reason text,
+  business_type text DEFAULT 'warehouse_yard' NOT NULL,
+  widget_modules jsonb DEFAULT '["kpi_yard_tonnage", "kpi_stock_alerts", "workflow_depot_pipeline", "vehicle_dispatch_monitor", "quick_stock_adjust"]'::jsonb NOT NULL,
+  created_at timestamptz DEFAULT now() NOT NULL,
+  updated_at timestamptz DEFAULT now() NOT NULL
+);
+
+-- RLS Helper: Current User's Tenant ID
+CREATE OR REPLACE FUNCTION public.tenant_id()
+RETURNS uuid
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT tenant_id FROM public.profiles WHERE id = auth.uid();
+$$;
+
+-- -----------------------------------------------------------------------------
+-- 4.2. Profiles (Hồ Sơ Nhân Sự / Tài Khoản Liên Kết auth.users)
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.profiles (
+  id uuid PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
+  tenant_id uuid REFERENCES public.tenants(id) ON DELETE SET NULL,
+  full_name text,
+  role user_role DEFAULT 'guest' NOT NULL,
+  session_valid_after timestamptz DEFAULT now() NOT NULL,
+  session_timeout_minutes integer DEFAULT NULL,
+  created_at timestamptz DEFAULT now() NOT NULL,
+  updated_at timestamptz DEFAULT now() NOT NULL
+);
+
+-- -----------------------------------------------------------------------------
+-- 4.3. System Settings (Cấu Hình Hệ Thống & Session Timeout)
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.system_settings (
+  key text PRIMARY KEY,
+  value jsonb NOT NULL,
+  description text,
+  updated_by uuid REFERENCES auth.users(id) ON DELETE SET NULL,
+  updated_at timestamptz DEFAULT now() NOT NULL
+);
+
+-- -----------------------------------------------------------------------------
+-- 4.4. Notifications (Thông Báo Nội Bộ Hệ Thống)
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.notifications (
+  id uuid PRIMARY KEY DEFAULT uuid_generate_v4(),
+  user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+  type notification_type NOT NULL,
+  title text NOT NULL,
+  message text NOT NULL,
+  data jsonb DEFAULT '{}',
+  is_read boolean DEFAULT false NOT NULL,
+  read_at timestamptz,
+  created_at timestamptz DEFAULT now() NOT NULL
+);
+
+-- -----------------------------------------------------------------------------
+-- 4.5. Tenant Requests (Yêu Cầu Đăng Ký Doanh Nghiệp Mới)
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.tenant_requests (
+  id uuid PRIMARY KEY DEFAULT uuid_generate_v4(),
+  user_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  company_name text NOT NULL,
+  company_address text,
+  company_phone text,
+  company_email text,
+  business_type text DEFAULT 'warehouse_yard',
+  description text,
+  selected_modules jsonb DEFAULT '[]'::jsonb,
+  status request_status DEFAULT 'pending' NOT NULL,
+  reviewed_by uuid REFERENCES auth.users(id),
+  reviewed_at timestamptz,
+  review_notes text,
+  tenant_id uuid REFERENCES public.tenants(id) ON DELETE SET NULL,
+  created_at timestamptz DEFAULT now() NOT NULL,
+  updated_at timestamptz DEFAULT now() NOT NULL
+);
+
+-- -----------------------------------------------------------------------------
+-- 4.6. Product Categories (Loại Sản Phẩm Than & Phụ Kiện)
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.product_categories (
+  id uuid PRIMARY KEY DEFAULT uuid_generate_v4(),
+  tenant_id uuid NOT NULL REFERENCES public.tenants(id) ON DELETE CASCADE,
+  code text NOT NULL,
+  name text NOT NULL,
+  description text,
+  icon text DEFAULT 'Flame',
+  sort_order int DEFAULT 0,
+  is_active boolean DEFAULT true NOT NULL,
+  created_at timestamptz DEFAULT now() NOT NULL,
+  updated_at timestamptz DEFAULT now() NOT NULL,
+  CONSTRAINT uq_product_categories_tenant_code UNIQUE (tenant_id, code)
+);
+
+-- -----------------------------------------------------------------------------
+-- 4.7. Products (Danh Mục Sản Phẩm Than)
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.products (
+  id uuid PRIMARY KEY DEFAULT uuid_generate_v4(),
+  tenant_id uuid NOT NULL REFERENCES public.tenants(id) ON DELETE CASCADE,
+  category_id uuid REFERENCES public.product_categories(id) ON DELETE SET NULL,
+  sku text NOT NULL,
+  name text NOT NULL,
+  description text,
+  unit text DEFAULT 'kg',
+  price numeric(12, 2) DEFAULT 0 NOT NULL,
+  cost_price numeric(12, 2) DEFAULT 0 NOT NULL,
+  stock_quantity numeric(12, 2) DEFAULT 0 NOT NULL,
+  min_stock_level numeric(12, 2) DEFAULT 10 NOT NULL,
+  weight_kg numeric(10, 2) DEFAULT 1.0 NOT NULL,
+  origin text,
+  images text[] DEFAULT ARRAY[]::text[],
+  specifications jsonb DEFAULT '{}'::jsonb,
+  is_active boolean DEFAULT true NOT NULL,
+  created_at timestamptz DEFAULT now() NOT NULL,
+  updated_at timestamptz DEFAULT now() NOT NULL,
+  UNIQUE (tenant_id, sku)
+);
+
+-- -----------------------------------------------------------------------------
+-- 4.8. Customers (Khách Hàng / Lò Hơi / Nhà Hàng Nướng / Đại Lý)
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.customers (
+  id uuid PRIMARY KEY DEFAULT uuid_generate_v4(),
+  tenant_id uuid NOT NULL REFERENCES public.tenants(id) ON DELETE CASCADE,
+  code text,
+  name text NOT NULL,
+  business_type text DEFAULT 'other',
+  email text,
+  phone text,
+  address text,
+  google_maps_url text,
+  latitude double precision,
+  longitude double precision,
+  avatar_url text,
+  contact_person text,
+  delivery_notes text,
+  credit_limit numeric(12, 2) DEFAULT 0 NOT NULL,
+  tax_id text,
+  created_at timestamptz DEFAULT now() NOT NULL,
+  updated_at timestamptz DEFAULT now() NOT NULL
+);
+
+-- -----------------------------------------------------------------------------
+-- 4.9. Orders (Đơn Hàng Xuất Than)
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.orders (
+  id uuid PRIMARY KEY DEFAULT uuid_generate_v4(),
+  tenant_id uuid NOT NULL REFERENCES public.tenants(id) ON DELETE CASCADE,
+  customer_id uuid NOT NULL REFERENCES public.customers(id) ON DELETE RESTRICT,
+  order_number text,
+  status order_status DEFAULT 'draft' NOT NULL,
+  order_date timestamptz DEFAULT now() NOT NULL,
+  total_amount numeric(12, 2) DEFAULT 0 NOT NULL,
+  total_weight_kg numeric(12, 2) DEFAULT 0 NOT NULL,
+  suggested_vehicle_type text,
+  delivery_address text,
+  delivery_maps_url text,
+  contact_phone text,
+  delivery_date timestamptz,
+  notes text,
+  curfew_notes text,
+  created_by uuid REFERENCES public.profiles(id),
+  created_at timestamptz DEFAULT now() NOT NULL,
+  updated_at timestamptz DEFAULT now() NOT NULL
+);
+
+-- -----------------------------------------------------------------------------
+-- 4.10. Order Items (Chi Tiết Mặt Hàng)
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.order_items (
+  id uuid PRIMARY KEY DEFAULT uuid_generate_v4(),
+  order_id uuid NOT NULL REFERENCES public.orders(id) ON DELETE CASCADE,
+  product_id uuid NOT NULL REFERENCES public.products(id) ON DELETE RESTRICT,
+  quantity numeric(10, 2) DEFAULT 1 NOT NULL,
+  unit_price numeric(12, 2) NOT NULL,
+  weight_kg numeric(10, 2) DEFAULT 0 NOT NULL,
+  notes text,
+  line_total numeric(12, 2) GENERATED ALWAYS AS (quantity * unit_price) STORED,
+  created_at timestamptz DEFAULT now() NOT NULL,
+  updated_at timestamptz DEFAULT now() NOT NULL
+);
+
+-- -----------------------------------------------------------------------------
+-- 4.11. Invoices (Hóa Đơn Bán Hàng & Hóa Đơn Điện Tử E-Invoice)
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.invoices (
+  id uuid PRIMARY KEY DEFAULT uuid_generate_v4(),
+  tenant_id uuid NOT NULL REFERENCES public.tenants(id) ON DELETE CASCADE,
+  order_id uuid REFERENCES public.orders(id) ON DELETE SET NULL,
+  invoice_number text,
+  status invoice_status DEFAULT 'draft' NOT NULL,
+  invoice_date timestamptz DEFAULT now() NOT NULL,
+  due_date timestamptz,
+  subtotal numeric(12, 2) DEFAULT 0 NOT NULL,
+  tax_rate numeric(5, 2) DEFAULT 8.0 NOT NULL,
+  tax_amount numeric(12, 2) DEFAULT 0 NOT NULL,
+  total_amount numeric(12, 2) DEFAULT 0 NOT NULL,
+  notes text,
+  einvoice_provider text DEFAULT 'mock_sandbox',
+  einvoice_status text DEFAULT 'not_issued',
+  einvoice_series text,
+  einvoice_number text,
+  einvoice_lookup_code text,
+  einvoice_pdf_url text,
+  einvoice_xml_url text,
+  buyer_tax_id text,
+  buyer_company_name text,
+  buyer_address text,
+  created_at timestamptz DEFAULT now() NOT NULL,
+  updated_at timestamptz DEFAULT now() NOT NULL
+);
+
+-- -----------------------------------------------------------------------------
+-- 4.12. Shipments (Điều Phối Vận Chuyển & Giao Than)
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.shipments (
+  id uuid PRIMARY KEY DEFAULT uuid_generate_v4(),
+  tenant_id uuid NOT NULL REFERENCES public.tenants(id) ON DELETE CASCADE,
+  order_id uuid REFERENCES public.orders(id) ON DELETE SET NULL,
+  tracking_number text,
+  status shipment_status DEFAULT 'pending' NOT NULL,
+  carrier text,
+  driver_name text,
+  driver_phone text,
+  vehicle_type text DEFAULT 'motorbike',
+  license_plate text,
+  pickup_address text,
+  delivery_address text,
+  delivery_maps_url text,
+  total_weight_kg numeric(12, 2) DEFAULT 0 NOT NULL,
+  public_tracking_token text UNIQUE,
+  proof_of_delivery_image text,
+  signature_url text,
+  eta_minutes integer DEFAULT 30,
+  estimated_delivery timestamptz,
+  actual_delivery timestamptz,
+  notes text,
+  created_at timestamptz DEFAULT now() NOT NULL,
+  updated_at timestamptz DEFAULT now() NOT NULL
+);
+
+-- -----------------------------------------------------------------------------
+-- 4.13. Shipment Events (Tiến Trình Giao Hàng Live Tracking Timeline)
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.shipment_events (
+  id uuid PRIMARY KEY DEFAULT uuid_generate_v4(),
+  shipment_id uuid NOT NULL REFERENCES public.shipments(id) ON DELETE CASCADE,
+  status text NOT NULL,
+  title text NOT NULL,
+  description text,
+  location_name text,
+  latitude double precision,
+  longitude double precision,
+  event_time timestamptz DEFAULT now() NOT NULL,
+  created_by uuid REFERENCES public.profiles(id)
+);
+
+-- =============================================================================
+-- 5. INDEXES
+-- =============================================================================
+CREATE INDEX IF NOT EXISTS idx_profiles_tenant_id ON public.profiles(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_customers_tenant_id ON public.customers(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_customers_code ON public.customers(tenant_id, code);
+CREATE INDEX IF NOT EXISTS idx_product_categories_tenant_id ON public.product_categories(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_products_tenant_id ON public.products(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_products_category_id ON public.products(category_id);
+CREATE INDEX IF NOT EXISTS idx_orders_tenant_id ON public.orders(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_orders_customer_id ON public.orders(customer_id);
+CREATE INDEX IF NOT EXISTS idx_order_items_order_id ON public.order_items(order_id);
+CREATE INDEX IF NOT EXISTS idx_invoices_tenant_id ON public.invoices(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_invoices_order_id ON public.invoices(order_id);
+CREATE INDEX IF NOT EXISTS idx_shipments_tenant_id ON public.shipments(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_shipments_order_id ON public.shipments(order_id);
+CREATE INDEX IF NOT EXISTS idx_shipments_tracking_token ON public.shipments(public_tracking_token);
+CREATE INDEX IF NOT EXISTS idx_shipment_events_shipment_id ON public.shipment_events(shipment_id);
+CREATE INDEX IF NOT EXISTS idx_tenant_requests_user_id ON public.tenant_requests(user_id);
+CREATE INDEX IF NOT EXISTS idx_tenant_requests_status ON public.tenant_requests(status);
+CREATE INDEX IF NOT EXISTS idx_notifications_user_id ON public.notifications(user_id);
+CREATE INDEX IF NOT EXISTS idx_notifications_is_read ON public.notifications(is_read);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_tenant_requests_user_pending 
+  ON public.tenant_requests (user_id) 
+  WHERE status = 'pending';
+
+-- =============================================================================
+-- 6. VIEWS
+-- =============================================================================
+CREATE OR REPLACE VIEW public.tenant_requests_with_user AS
+SELECT 
+  tr.*,
+  p.full_name as user_full_name,
+  u.email as user_email
+FROM public.tenant_requests tr
+LEFT JOIN public.profiles p ON p.id = tr.user_id
+LEFT JOIN auth.users u ON u.id = tr.user_id;
+
+GRANT SELECT ON public.tenant_requests_with_user TO authenticated;
+
+-- =============================================================================
+-- 7. TRIGGERS FOR UPDATED_AT
+-- =============================================================================
+CREATE TRIGGER update_tenants_updated_at BEFORE UPDATE ON public.tenants FOR EACH ROW EXECUTE FUNCTION public.update_updated_at();
+CREATE TRIGGER update_profiles_updated_at BEFORE UPDATE ON public.profiles FOR EACH ROW EXECUTE FUNCTION public.update_updated_at();
+CREATE TRIGGER update_system_settings_updated_at BEFORE UPDATE ON public.system_settings FOR EACH ROW EXECUTE FUNCTION public.update_updated_at();
+CREATE TRIGGER update_tenant_requests_updated_at BEFORE UPDATE ON public.tenant_requests FOR EACH ROW EXECUTE FUNCTION public.update_updated_at();
+CREATE TRIGGER update_product_categories_updated_at BEFORE UPDATE ON public.product_categories FOR EACH ROW EXECUTE FUNCTION public.update_updated_at();
+CREATE TRIGGER update_products_updated_at BEFORE UPDATE ON public.products FOR EACH ROW EXECUTE FUNCTION public.update_updated_at();
+CREATE TRIGGER update_customers_updated_at BEFORE UPDATE ON public.customers FOR EACH ROW EXECUTE FUNCTION public.update_updated_at();
+CREATE TRIGGER update_orders_updated_at BEFORE UPDATE ON public.orders FOR EACH ROW EXECUTE FUNCTION public.update_updated_at();
+CREATE TRIGGER update_order_items_updated_at BEFORE UPDATE ON public.order_items FOR EACH ROW EXECUTE FUNCTION public.update_updated_at();
+CREATE TRIGGER update_invoices_updated_at BEFORE UPDATE ON public.invoices FOR EACH ROW EXECUTE FUNCTION public.update_updated_at();
+CREATE TRIGGER update_shipments_updated_at BEFORE UPDATE ON public.shipments FOR EACH ROW EXECUTE FUNCTION public.update_updated_at();
+
+-- =============================================================================
+-- 8. STORED PROCEDURES & BUSINESS WORKFLOWS
+-- =============================================================================
+
+-- 8.1. Auth user registration hook
+CREATE OR REPLACE FUNCTION public.handle_new_user()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  INSERT INTO public.profiles (id, full_name, role, tenant_id)
+  VALUES (
+    NEW.id,
+    COALESCE(NEW.raw_user_meta_data->>'full_name', NEW.email),
+    'guest',
+    NULL
+  );
+  
+  PERFORM public.create_notification(
+    NEW.id,
+    'system',
+    'Chào mừng bạn đến với CTS ERP!',
+    'Vui lòng gửi yêu cầu đăng ký thông tin doanh nghiệp để bắt đầu sử dụng hệ thống.',
+    '{}'::jsonb
+  );
+  
+  RETURN NEW;
+END;
+$$;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'on_auth_user_created') THEN
+    CREATE TRIGGER on_auth_user_created
+      AFTER INSERT ON auth.users
+      FOR EACH ROW EXECUTE FUNCTION public.handle_new_user();
+  END IF;
+EXCEPTION
+  WHEN undefined_table THEN NULL;
+END $$;
+
+-- 8.2. Notification functions
+CREATE OR REPLACE FUNCTION public.create_notification(
+  p_user_id uuid,
+  p_type notification_type,
+  p_title text,
+  p_message text,
+  p_data jsonb DEFAULT '{}'
+)
+RETURNS uuid
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_notification_id uuid;
+BEGIN
+  INSERT INTO public.notifications (user_id, type, title, message, data)
+  VALUES (p_user_id, p_type, p_title, p_message, p_data)
+  RETURNING id INTO v_notification_id;
+  RETURN v_notification_id;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.get_unread_notification_count()
+RETURNS integer
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT COUNT(*)::integer FROM public.notifications WHERE user_id = auth.uid() AND is_read = false;
+$$;
+
+CREATE OR REPLACE FUNCTION public.mark_notification_read(p_notification_id uuid)
+RETURNS boolean
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  UPDATE public.notifications SET is_read = true, read_at = now()
+  WHERE id = p_notification_id AND user_id = auth.uid();
+  RETURN FOUND;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.mark_all_notifications_read()
+RETURNS integer
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_count integer;
+BEGIN
+  UPDATE public.notifications SET is_read = true, read_at = now()
+  WHERE user_id = auth.uid() AND is_read = false;
+  GET DIAGNOSTICS v_count = ROW_COUNT;
+  RETURN v_count;
+END;
+$$;
+
+-- 8.3. Tenant Onboarding Approval Functions
+CREATE OR REPLACE FUNCTION public.approve_tenant_request(
+  p_request_id uuid,
+  p_notes text DEFAULT NULL
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_request tenant_requests%ROWTYPE;
+  v_admin_id uuid := auth.uid();
+BEGIN
+  IF NOT public.is_admin() THEN
+    RAISE EXCEPTION 'Only admins can approve tenant requests';
+  END IF;
+
+  SELECT * INTO v_request FROM public.tenant_requests WHERE id = p_request_id AND status = 'pending';
+  IF v_request IS NULL THEN
+    RAISE EXCEPTION 'Request not found or already processed';
+  END IF;
+
+  UPDATE public.tenant_requests
+  SET 
+    status = 'approved',
+    reviewed_by = v_admin_id,
+    reviewed_at = now(),
+    review_notes = p_notes,
+    updated_at = now()
+  WHERE id = p_request_id;
+
+  PERFORM public.create_notification(
+    v_request.user_id,
+    'tenant_request_approved',
+    'Yêu cầu đăng ký doanh nghiệp đã được duyệt!',
+    'Yêu cầu đăng ký "' || v_request.company_name || '" của bạn đã được phê duyệt. Vui lòng bấm để hoàn tất thiết lập.',
+    jsonb_build_object('request_id', p_request_id, 'company_name', v_request.company_name)
+  );
+
+  RETURN jsonb_build_object('success', true, 'request_id', p_request_id, 'user_id', v_request.user_id);
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.reject_tenant_request(
+  p_request_id uuid,
+  p_notes text DEFAULT NULL
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_request tenant_requests%ROWTYPE;
+  v_admin_id uuid := auth.uid();
+BEGIN
+  IF NOT public.is_admin() THEN
+    RAISE EXCEPTION 'Only admins can reject tenant requests';
+  END IF;
+
+  SELECT * INTO v_request FROM public.tenant_requests WHERE id = p_request_id AND status = 'pending';
+  IF v_request IS NULL THEN
+    RAISE EXCEPTION 'Request not found or already processed';
+  END IF;
+
+  UPDATE public.tenant_requests
+  SET 
+    status = 'rejected',
+    reviewed_by = v_admin_id,
+    reviewed_at = now(),
+    review_notes = p_notes,
+    updated_at = now()
+  WHERE id = p_request_id;
+
+  PERFORM public.create_notification(
+    v_request.user_id,
+    'tenant_request_rejected',
+    'Yêu cầu đăng ký doanh nghiệp không được duyệt',
+    'Rất tiếc yêu cầu đăng ký "' || v_request.company_name || '" chưa được chấp thuận. ' || COALESCE('Lý do: ' || p_notes, 'Vui lòng liên hệ bộ phận hỗ trợ.'),
+    jsonb_build_object('request_id', p_request_id, 'company_name', v_request.company_name, 'reason', p_notes)
+  );
+
+  RETURN jsonb_build_object('success', true, 'request_id', p_request_id);
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.accept_approved_request(
+  p_request_id uuid
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_request tenant_requests%ROWTYPE;
+  v_tenant_id uuid;
+  v_user_id uuid := auth.uid();
+  v_modules_to_apply jsonb;
+  v_business_type text;
+BEGIN
+  SELECT * INTO v_request
+  FROM public.tenant_requests
+  WHERE id = p_request_id AND user_id = v_user_id AND status = 'approved';
+
+  IF v_request IS NULL THEN
+    RAISE EXCEPTION 'Request not found, not approved, or does not belong to you';
+  END IF;
+
+  v_business_type := COALESCE(NULLIF(TRIM(v_request.business_type), ''), 'warehouse_yard');
+
+  IF v_request.selected_modules IS NOT NULL AND jsonb_array_length(v_request.selected_modules) > 0 THEN
+    v_modules_to_apply := v_request.selected_modules;
+  ELSE
+    CASE v_business_type
+      WHEN 'wholesale_distributor' THEN
+        v_modules_to_apply := '["kpi_revenue_debt", "order_bulk_processing", "einvoice_batch_issuance", "delivery_route_planner"]'::jsonb;
+      WHEN 'logistics_fleet' THEN
+        v_modules_to_apply := '["fleet_status_board", "live_tracking_map", "pod_digital_sign", "driver_performance"]'::jsonb;
+      WHEN 'retail_shop' THEN
+        v_modules_to_apply := '["daily_counter_sales", "fast_counter_checkout", "customer_loyalty", "shelf_replenishment"]'::jsonb;
+      WHEN 'general_trading' THEN
+        v_modules_to_apply := '["kpi_revenue_debt", "workflow_depot_pipeline", "quick_stock_adjust", "einvoice_batch_issuance"]'::jsonb;
+      ELSE
+        v_modules_to_apply := '["kpi_yard_tonnage", "kpi_stock_alerts", "workflow_depot_pipeline", "vehicle_dispatch_monitor", "quick_stock_adjust"]'::jsonb;
+    END CASE;
+  END IF;
+
+  INSERT INTO public.tenants (name, business_type, widget_modules, created_at, updated_at)
+  VALUES (v_request.company_name, v_business_type, v_modules_to_apply, now(), now())
+  RETURNING id INTO v_tenant_id;
+
+  UPDATE public.profiles
+  SET tenant_id = v_tenant_id, role = 'staff', updated_at = now()
+  WHERE id = v_user_id;
+
+  UPDATE public.tenant_requests
+  SET status = 'accepted', tenant_id = v_tenant_id, updated_at = now()
+  WHERE id = p_request_id;
+
+  PERFORM public.create_notification(
+    v_user_id,
+    'tenant_created',
+    'Chào mừng đến với doanh nghiệp của bạn!',
+    'Doanh nghiệp "' || v_request.company_name || '" đã được kích hoạt thành công.',
+    jsonb_build_object('tenant_id', v_tenant_id, 'company_name', v_request.company_name, 'business_type', v_business_type)
+  );
+
+  RETURN jsonb_build_object(
+    'success', true,
+    'tenant_id', v_tenant_id,
+    'company_name', v_request.company_name,
+    'business_type', v_business_type,
+    'widget_modules', v_modules_to_apply
+  );
+END;
+$$;
+
+-- 8.4. Tenant Lock / Unlock Procedure
+CREATE OR REPLACE FUNCTION public.toggle_tenant_lock(
+  p_tenant_id uuid,
+  p_is_locked boolean,
+  p_reason text DEFAULT NULL
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_tenant public.tenants%ROWTYPE;
+  v_member record;
+BEGIN
+  IF NOT public.is_admin() THEN
+    RAISE EXCEPTION 'Only administrators can lock or unlock tenants';
+  END IF;
+
+  SELECT * INTO v_tenant FROM public.tenants WHERE id = p_tenant_id;
+  IF v_tenant IS NULL THEN
+    RAISE EXCEPTION 'Tenant not found';
+  END IF;
+
+  UPDATE public.tenants
+  SET 
+    is_locked = p_is_locked,
+    locked_at = CASE WHEN p_is_locked THEN now() ELSE NULL END,
+    locked_reason = CASE WHEN p_is_locked THEN p_reason ELSE NULL END,
+    updated_at = now()
+  WHERE id = p_tenant_id;
+
+  FOR v_member IN (SELECT id FROM public.profiles WHERE tenant_id = p_tenant_id) LOOP
+    IF p_is_locked THEN
+      PERFORM public.create_notification(
+        v_member.id,
+        'system',
+        'Tài khoản doanh nghiệp đã bị tạm khoá',
+        COALESCE('Doanh nghiệp "' || v_tenant.name || '" đã bị tạm khoá. Lý do: ' || p_reason, 'Doanh nghiệp "' || v_tenant.name || '" đã bị tạm khoá bởi quản trị viên.'),
+        jsonb_build_object('tenant_id', p_tenant_id, 'is_locked', true, 'reason', p_reason)
+      );
+    ELSE
+      PERFORM public.create_notification(
+        v_member.id,
+        'system',
+        'Tài khoản doanh nghiệp đã được mở khoá',
+        'Doanh nghiệp "' || v_tenant.name || '" đã được mở khoá và có thể tiếp tục sử dụng hệ thống bình thường.',
+        jsonb_build_object('tenant_id', p_tenant_id, 'is_locked', false)
+      );
+    END IF;
+  END LOOP;
+
+  RETURN jsonb_build_object(
+    'success', true,
+    'tenant_id', p_tenant_id,
+    'is_locked', p_is_locked,
+    'locked_reason', p_reason
+  );
+END;
+$$;
+
+-- 8.5. Session Expiration & Admin Reset Stored Procedures
+CREATE OR REPLACE FUNCTION public.get_session_config()
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, auth
+AS $$
+DECLARE
+  v_config jsonb;
+BEGIN
+  SELECT value INTO v_config FROM public.system_settings WHERE key = 'session_config';
+  IF v_config IS NULL THEN
+    v_config := jsonb_build_object(
+      'timeout_minutes', 1440,
+      'inactivity_timeout_minutes', 120,
+      'enable_inactivity_timeout', false,
+      'last_global_reset_at', null
+    );
+  END IF;
+  RETURN v_config;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.update_session_config(
+  p_timeout_minutes integer,
+  p_inactivity_minutes integer DEFAULT 120,
+  p_enable_inactivity boolean DEFAULT false
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, auth
+AS $$
+DECLARE
+  v_admin_id uuid := auth.uid();
+  v_current jsonb;
+  v_new jsonb;
+BEGIN
+  IF NOT public.is_admin() THEN
+    RAISE EXCEPTION 'Only administrators can update session settings';
+  END IF;
+
+  SELECT value INTO v_current FROM public.system_settings WHERE key = 'session_config';
+
+  v_new := jsonb_build_object(
+    'timeout_minutes', GREATEST(p_timeout_minutes, 5),
+    'inactivity_timeout_minutes', GREATEST(p_inactivity_minutes, 5),
+    'enable_inactivity_timeout', p_enable_inactivity,
+    'last_global_reset_at', v_current->>'last_global_reset_at'
+  );
+
+  INSERT INTO public.system_settings (key, value, description, updated_by, updated_at)
+  VALUES ('session_config', v_new, 'Global session expiration and inactivity timeout settings', v_admin_id, now())
+  ON CONFLICT (key) DO UPDATE
+  SET value = v_new, updated_by = v_admin_id, updated_at = now();
+
+  RETURN v_new;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.reset_user_session(p_user_id uuid)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, auth
+AS $$
+DECLARE
+  v_admin_id uuid := auth.uid();
+  v_target_profile public.profiles%ROWTYPE;
+BEGIN
+  IF NOT public.is_admin() THEN
+    RAISE EXCEPTION 'Only administrators can reset user sessions';
+  END IF;
+
+  SELECT * INTO v_target_profile FROM public.profiles WHERE id = p_user_id;
+  IF v_target_profile IS NULL THEN
+    RAISE EXCEPTION 'Target user not found';
+  END IF;
+
+  UPDATE public.profiles SET session_valid_after = now(), updated_at = now() WHERE id = p_user_id;
+
+  PERFORM public.create_notification(
+    p_user_id,
+    'system',
+    'Phiên làm việc đã được đặt lại',
+    'Phiên đăng nhập của bạn đã được quản trị viên đặt lại vì lý do bảo mật. Vui lòng đăng nhập lại.',
+    jsonb_build_object('action', 'session_reset', 'reset_by', v_admin_id, 'timestamp', now())
+  );
+
+  RETURN jsonb_build_object('success', true, 'user_id', p_user_id, 'session_valid_after', now());
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.reset_all_sessions(p_tenant_id uuid DEFAULT NULL)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, auth
+AS $$
+DECLARE
+  v_admin_id uuid := auth.uid();
+  v_count integer := 0;
+  v_now timestamptz := now();
+BEGIN
+  IF NOT public.is_admin() THEN
+    RAISE EXCEPTION 'Only administrators can reset all user sessions';
+  END IF;
+
+  IF p_tenant_id IS NOT NULL THEN
+    UPDATE public.profiles SET session_valid_after = v_now, updated_at = v_now WHERE tenant_id = p_tenant_id;
+    GET DIAGNOSTICS v_count = ROW_COUNT;
+  ELSE
+    UPDATE public.profiles SET session_valid_after = v_now, updated_at = v_now WHERE id <> v_admin_id;
+    GET DIAGNOSTICS v_count = ROW_COUNT;
+
+    UPDATE public.system_settings
+    SET value = jsonb_set(value, '{last_global_reset_at}', to_jsonb(v_now::text)), updated_by = v_admin_id, updated_at = v_now
+    WHERE key = 'session_config';
+  END IF;
+
+  RETURN jsonb_build_object('success', true, 'reset_count', v_count, 'reset_at', v_now);
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.get_users_admin()
+RETURNS TABLE (
+  id uuid,
+  email text,
+  full_name text,
+  role text,
+  tenant_id uuid,
+  tenant_name text,
+  session_valid_after timestamptz,
+  created_at timestamptz,
+  last_sign_in_at timestamptz
+)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, auth
+AS $$
+BEGIN
+  IF NOT public.is_admin() THEN
+    RAISE EXCEPTION 'Only administrators can view user list';
+  END IF;
+
+  RETURN QUERY
+  SELECT 
+    p.id,
+    u.email::text,
+    p.full_name,
+    p.role::text,
+    p.tenant_id,
+    t.name AS tenant_name,
+    p.session_valid_after,
+    p.created_at,
+    u.last_sign_in_at
+  FROM public.profiles p
+  LEFT JOIN auth.users u ON u.id = p.id
+  LEFT JOIN public.tenants t ON t.id = p.tenant_id
+  ORDER BY p.created_at DESC;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.delete_user_admin(p_user_id uuid)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, auth
+AS $$
+DECLARE
+  v_caller_id uuid;
+  v_target_tenant_id uuid;
+  v_target_role text;
+  v_target_email text;
+BEGIN
+  v_caller_id := auth.uid();
+
+  IF NOT public.is_admin() THEN
+    RAISE EXCEPTION 'Only administrators can delete user accounts';
+  END IF;
+
+  IF p_user_id = v_caller_id THEN
+    RAISE EXCEPTION 'You cannot delete your own account';
+  END IF;
+
+  SELECT tenant_id, role::text INTO v_target_tenant_id, v_target_role FROM public.profiles WHERE id = p_user_id;
+  SELECT email::text INTO v_target_email FROM auth.users WHERE id = p_user_id;
+
+  IF v_target_role IS NULL AND v_target_email IS NULL THEN
+    RAISE EXCEPTION 'User not found';
+  END IF;
+
+  UPDATE public.profiles SET tenant_id = NULL WHERE id = p_user_id;
+
+  BEGIN
+    UPDATE public.orders SET created_by = NULL WHERE created_by = p_user_id;
+  EXCEPTION WHEN undefined_table OR undefined_column THEN NULL;
+  END;
+
+  BEGIN
+    UPDATE public.tenant_requests SET reviewed_by = NULL WHERE reviewed_by = p_user_id;
+  EXCEPTION WHEN undefined_table OR undefined_column THEN NULL;
+  END;
+
+  BEGIN
+    UPDATE public.system_settings SET updated_by = NULL WHERE updated_by = p_user_id;
+  EXCEPTION WHEN undefined_table OR undefined_column THEN NULL;
+  END;
+
+  BEGIN
+    DELETE FROM public.notifications WHERE user_id = p_user_id;
+  EXCEPTION WHEN undefined_table THEN NULL;
+  END;
+
+  BEGIN
+    DELETE FROM public.tenant_requests WHERE user_id = p_user_id;
+  EXCEPTION WHEN undefined_table THEN NULL;
+  END;
+
+  DELETE FROM public.profiles WHERE id = p_user_id;
+  DELETE FROM auth.users WHERE id = p_user_id;
+
+  RETURN jsonb_build_object(
+    'success', true,
+    'user_id', p_user_id,
+    'revoked_tenant_id', v_target_tenant_id,
+    'message', 'User successfully deleted and tenant association revoked'
+  );
+END;
+$$;
+
+-- =============================================================================
+-- 9. ROW LEVEL SECURITY (RLS) & POLICIES
+-- =============================================================================
+ALTER TABLE public.tenants ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.system_settings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.notifications ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.tenant_requests ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.product_categories ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.products ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.customers ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.orders ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.order_items ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.invoices ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.shipments ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.shipment_events ENABLE ROW LEVEL SECURITY;
+
+-- 9.1. Tenants policies
+CREATE POLICY "Users can view their own tenant" ON public.tenants FOR SELECT USING (id = public.tenant_id());
+CREATE POLICY "Admins can view all tenants" ON public.tenants FOR SELECT USING (public.is_admin());
+CREATE POLICY "Admins can update all tenants" ON public.tenants FOR UPDATE USING (public.is_admin()) WITH CHECK (public.is_admin());
+CREATE POLICY "Tenant managers can update their own tenant" ON public.tenants FOR UPDATE USING (
+  id = public.tenant_id() AND
+  EXISTS (
+    SELECT 1 FROM public.profiles 
+    WHERE id = auth.uid() AND role IN ('admin', 'manager', 'staff')
+  )
+) WITH CHECK (id = public.tenant_id());
+
+
+-- 9.2. Profiles policies
+CREATE POLICY "Users can insert their own profile" ON public.profiles FOR INSERT WITH CHECK (id = auth.uid());
+CREATE POLICY "Users can view their own profile" ON public.profiles FOR SELECT USING (id = auth.uid());
+CREATE POLICY "Users can view profiles in their tenant" ON public.profiles FOR SELECT USING (tenant_id IS NOT NULL AND tenant_id = public.tenant_id());
+CREATE POLICY "Users can update their own profile" ON public.profiles FOR UPDATE USING (id = auth.uid()) WITH CHECK (id = auth.uid());
+
+-- 9.3. System Settings policies
+CREATE POLICY "Anyone can view system settings" ON public.system_settings FOR SELECT USING (true);
+CREATE POLICY "Admins can insert or update system settings" ON public.system_settings FOR ALL USING (public.is_admin()) WITH CHECK (public.is_admin());
+
+-- 9.4. Notifications policies
+CREATE POLICY "Users can view their own notifications" ON public.notifications FOR SELECT USING (user_id = auth.uid());
+CREATE POLICY "Users can update their own notifications" ON public.notifications FOR UPDATE USING (user_id = auth.uid()) WITH CHECK (user_id = auth.uid());
+CREATE POLICY "System can insert notifications" ON public.notifications FOR INSERT WITH CHECK (true);
+
+-- 9.5. Tenant Requests policies
+CREATE POLICY "Users can view their own tenant requests" ON public.tenant_requests FOR SELECT USING (user_id = auth.uid());
+CREATE POLICY "Guests can create tenant requests" ON public.tenant_requests FOR INSERT WITH CHECK (user_id = auth.uid());
+CREATE POLICY "Users can update their own pending requests" ON public.tenant_requests FOR UPDATE USING (user_id = auth.uid() AND status = 'pending') WITH CHECK (user_id = auth.uid());
+CREATE POLICY "Admins can view all tenant requests" ON public.tenant_requests FOR SELECT USING (public.is_admin());
+CREATE POLICY "Admins can update any tenant request" ON public.tenant_requests FOR UPDATE USING (public.is_admin());
+
+-- 9.6. Product Categories policies
+CREATE POLICY "Users can view product categories in their tenant" ON public.product_categories FOR SELECT USING (tenant_id = public.tenant_id());
+CREATE POLICY "Users can create product categories in their tenant" ON public.product_categories FOR INSERT WITH CHECK (tenant_id = public.tenant_id());
+CREATE POLICY "Users can update product categories in their tenant" ON public.product_categories FOR UPDATE USING (tenant_id = public.tenant_id());
+CREATE POLICY "Users can delete product categories in their tenant" ON public.product_categories FOR DELETE USING (tenant_id = public.tenant_id());
+
+-- 9.7. Products policies
+CREATE POLICY "Users can view products in their tenant" ON public.products FOR SELECT USING (tenant_id = public.tenant_id());
+CREATE POLICY "Users can create products in their tenant" ON public.products FOR INSERT WITH CHECK (tenant_id = public.tenant_id());
+CREATE POLICY "Users can update products in their tenant" ON public.products FOR UPDATE USING (tenant_id = public.tenant_id());
+CREATE POLICY "Users can delete products in their tenant" ON public.products FOR DELETE USING (tenant_id = public.tenant_id());
+
+-- 9.8. Customers policies
+CREATE POLICY "Users can view customers in their tenant" ON public.customers FOR SELECT USING (tenant_id = public.tenant_id());
+CREATE POLICY "Users can create customers in their tenant" ON public.customers FOR INSERT WITH CHECK (tenant_id = public.tenant_id());
+CREATE POLICY "Users can update customers in their tenant" ON public.customers FOR UPDATE USING (tenant_id = public.tenant_id());
+CREATE POLICY "Users can delete customers in their tenant" ON public.customers FOR DELETE USING (tenant_id = public.tenant_id());
+
+-- 9.9. Orders policies
+CREATE POLICY "Users can view orders in their tenant" ON public.orders FOR SELECT USING (tenant_id = public.tenant_id());
+CREATE POLICY "Users can create orders in their tenant" ON public.orders FOR INSERT WITH CHECK (tenant_id = public.tenant_id());
+CREATE POLICY "Users can update orders in their tenant" ON public.orders FOR UPDATE USING (tenant_id = public.tenant_id());
+CREATE POLICY "Users can delete orders in their tenant" ON public.orders FOR DELETE USING (tenant_id = public.tenant_id());
+
+-- 9.10. Order Items policies
+CREATE POLICY "Users can view order items in their tenant" ON public.order_items FOR SELECT USING (
+  order_id IN (SELECT id FROM public.orders WHERE tenant_id = public.tenant_id())
+);
+CREATE POLICY "Users can create order items in their tenant" ON public.order_items FOR INSERT WITH CHECK (
+  order_id IN (SELECT id FROM public.orders WHERE tenant_id = public.tenant_id())
+);
+CREATE POLICY "Users can update order items in their tenant" ON public.order_items FOR UPDATE USING (
+  order_id IN (SELECT id FROM public.orders WHERE tenant_id = public.tenant_id())
+);
+CREATE POLICY "Users can delete order items in their tenant" ON public.order_items FOR DELETE USING (
+  order_id IN (SELECT id FROM public.orders WHERE tenant_id = public.tenant_id())
+);
+
+-- 9.11. Invoices policies
+CREATE POLICY "Users can view invoices in their tenant" ON public.invoices FOR SELECT USING (tenant_id = public.tenant_id());
+CREATE POLICY "Users can create invoices in their tenant" ON public.invoices FOR INSERT WITH CHECK (tenant_id = public.tenant_id());
+CREATE POLICY "Users can update invoices in their tenant" ON public.invoices FOR UPDATE USING (tenant_id = public.tenant_id());
+CREATE POLICY "Users can delete invoices in their tenant" ON public.invoices FOR DELETE USING (tenant_id = public.tenant_id());
+
+-- 9.12. Shipments policies
+CREATE POLICY "Users can view shipments in their tenant" ON public.shipments FOR SELECT USING (tenant_id = public.tenant_id());
+CREATE POLICY "Users can create shipments in their tenant" ON public.shipments FOR INSERT WITH CHECK (tenant_id = public.tenant_id());
+CREATE POLICY "Users can update shipments in their tenant" ON public.shipments FOR UPDATE USING (tenant_id = public.tenant_id());
+CREATE POLICY "Users can delete shipments in their tenant" ON public.shipments FOR DELETE USING (tenant_id = public.tenant_id());
+
+-- 9.13. Shipment Events policies
+CREATE POLICY "Users can view shipment events for tenant shipments" ON public.shipment_events FOR SELECT USING (
+  shipment_id IN (SELECT id FROM public.shipments WHERE tenant_id = public.tenant_id())
+);
+CREATE POLICY "Users can insert shipment events for tenant shipments" ON public.shipment_events FOR INSERT WITH CHECK (
+  shipment_id IN (SELECT id FROM public.shipments WHERE tenant_id = public.tenant_id())
+);
+
+-- 9.14. Secure Public Tracking RPC & Tenant Settings Stored Procedures
+CREATE OR REPLACE FUNCTION public.get_public_tracking_shipment(p_token text)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_result jsonb;
+BEGIN
+  IF p_token IS NULL OR TRIM(p_token) = '' THEN
+    RETURN NULL;
+  END IF;
+
+  SELECT jsonb_build_object(
+    'shipment', to_jsonb(s.*),
+    'order', jsonb_build_object(
+      'id', o.id,
+      'order_number', o.order_number,
+      'total_amount', o.total_amount,
+      'total_weight_kg', o.total_weight_kg,
+      'customer', jsonb_build_object(
+        'id', c.id,
+        'name', c.name,
+        'phone', c.phone,
+        'address', c.address,
+        'google_maps_url', c.google_maps_url
+      )
+    ),
+    'events', COALESCE(
+      (
+        SELECT jsonb_agg(to_jsonb(e.*) ORDER BY e.event_time ASC)
+        FROM public.shipment_events e
+        WHERE e.shipment_id = s.id
+      ),
+      '[]'::jsonb
+    )
+  ) INTO v_result
+  FROM public.shipments s
+  LEFT JOIN public.orders o ON o.id = s.order_id
+  LEFT JOIN public.customers c ON c.id = o.customer_id
+  WHERE s.public_tracking_token = p_token;
+
+  RETURN v_result;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.update_tenant_settings(
+  p_business_type text,
+  p_widget_modules jsonb
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_tenant_id uuid := public.tenant_id();
+BEGIN
+  IF v_tenant_id IS NULL THEN
+    RAISE EXCEPTION 'User has no associated tenant';
+  END IF;
+
+  UPDATE public.tenants
+  SET 
+    business_type = COALESCE(NULLIF(TRIM(p_business_type), ''), business_type),
+    widget_modules = COALESCE(p_widget_modules, widget_modules),
+    updated_at = now()
+  WHERE id = v_tenant_id;
+
+  RETURN (
+    SELECT jsonb_build_object(
+      'id', id,
+      'name', name,
+      'business_type', business_type,
+      'widget_modules', widget_modules
+    )
+    FROM public.tenants
+    WHERE id = v_tenant_id
+  );
+END;
+$$;
+
+-- =============================================================================
+-- 10. STORAGE BUCKET CONFIGURATION
+-- =============================================================================
+INSERT INTO storage.buckets (id, name, public)
+VALUES ('delivery-proofs', 'delivery-proofs', true)
+ON CONFLICT (id) DO NOTHING;
+
+DROP POLICY IF EXISTS "Public can view delivery proofs" ON storage.objects;
+CREATE POLICY "Public can view delivery proofs" ON storage.objects FOR SELECT USING (bucket_id = 'delivery-proofs');
+
+DROP POLICY IF EXISTS "Users can upload delivery proofs" ON storage.objects;
+CREATE POLICY "Users can upload delivery proofs" ON storage.objects FOR INSERT WITH CHECK (bucket_id = 'delivery-proofs');
+
+-- =============================================================================
+-- 11. GRANTS & SCHEMA CACHE RELOAD
+-- =============================================================================
+GRANT ALL ON TABLE public.system_settings TO postgres, service_role, authenticated;
+GRANT SELECT ON TABLE public.system_settings TO anon;
+
+GRANT EXECUTE ON FUNCTION public.get_session_config() TO anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.update_session_config(integer, integer, boolean) TO authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.reset_user_session(uuid) TO authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.reset_all_sessions(uuid) TO authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.get_users_admin() TO authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.delete_user_admin(uuid) TO authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.get_public_tracking_shipment(text) TO anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.update_tenant_settings(text, jsonb) TO authenticated, service_role;
+
+
+-- =============================================================================
+-- 12. INITIAL SEED DATA
+-- =============================================================================
+
+-- Default Super Admin Tenant
+INSERT INTO public.tenants (id, name, business_type, widget_modules, created_at, updated_at)
+VALUES (
+  '00000000-0000-0000-0000-000000000001',
+  'CTS ERP Super Admin Tenant',
+  'warehouse_yard',
+  '["kpi_yard_tonnage", "kpi_stock_alerts", "workflow_depot_pipeline", "vehicle_dispatch_monitor", "quick_stock_adjust"]'::jsonb,
+  now(),
+  now()
+)
+ON CONFLICT (id) DO NOTHING;
+
+-- Default Session Settings
+INSERT INTO public.system_settings (key, value, description, updated_at)
+VALUES (
+  'session_config',
+  jsonb_build_object(
+    'timeout_minutes', 1440,
+    'inactivity_timeout_minutes', 120,
+    'enable_inactivity_timeout', false,
+    'last_global_reset_at', null
+  ),
+  'Global session expiration and inactivity timeout settings',
+  now()
+)
+ON CONFLICT (key) DO NOTHING;
+
+-- Default Product Categories
+INSERT INTO public.product_categories (tenant_id, code, name, description, icon, sort_order)
+VALUES 
+  ('00000000-0000-0000-0000-000000000001', 'THAN-CUI', 'Than Củi Tự Nhiên', 'Than đước Năm Căn, than cà phê Tây Nguyên, than bạch đàn, than nhãn tự nhiên', 'Flame', 1),
+  ('00000000-0000-0000-0000-000000000001', 'THAN-BBQ', 'Than Nướng BBQ Không Khói', 'Than ép mùn cưa Binchotan, than gáo dừa ép thỏi, than nướng sạch nhà hàng', 'Sparkles', 2),
+  ('00000000-0000-0000-0000-000000000001', 'THAN-DA', 'Than Đá Công Nghiệp', 'Than đá cục Quảng Ninh, than cám 4a, than antraxit cho lò hơi & lọc nước', 'Mountain', 3),
+  ('00000000-0000-0000-0000-000000000001', 'THAN-DAN-DUNG', 'Than Sinh Hoạt Dân Dụng', 'Than tổ ong sạch, viên nén mùn cưa Wood Pellet phục vụ dân dụng', 'Boxes', 4),
+  ('00000000-0000-0000-0000-000000000001', 'BEP-PHU-KIEN', 'Bếp Nướng & Phụ Kiện', 'Bếp nướng than hoa không khói, cồn thạch mồi lửa, vỉ nướng, kẹp gắp than', 'Utensils', 5)
+ON CONFLICT (tenant_id, code) DO NOTHING;
+
+-- -----------------------------------------------------------------------------
+-- 11. TỰ ĐỘNG ĐỒNG BỘ TỒN KHO, TÍNH DƯ NỢ & CẤU HÌNH MISA MEINVOICE (MIGRATION 011)
+-- -----------------------------------------------------------------------------
+ALTER TABLE public.orders 
+ADD COLUMN IF NOT EXISTS inventory_deducted boolean DEFAULT false NOT NULL;
+
+CREATE OR REPLACE FUNCTION public.sync_order_inventory()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+DECLARE
+  v_item RECORD;
+BEGIN
+  IF (NEW.status IN ('confirmed', 'shipped', 'completed')) AND (OLD.inventory_deducted = false) THEN
+    FOR v_item IN 
+      SELECT product_id, quantity 
+      FROM public.order_items 
+      WHERE order_id = NEW.id
+    LOOP
+      UPDATE public.products
+      SET 
+        stock_quantity = GREATEST(0, stock_quantity - v_item.quantity),
+        updated_at = now()
+      WHERE id = v_item.product_id;
+    END LOOP;
+    NEW.inventory_deducted := true;
+
+  ELSIF (NEW.status = 'canceled') AND (OLD.inventory_deducted = true) THEN
+    FOR v_item IN 
+      SELECT product_id, quantity 
+      FROM public.order_items 
+      WHERE order_id = NEW.id
+    LOOP
+      UPDATE public.products
+      SET 
+        stock_quantity = stock_quantity + v_item.quantity,
+        updated_at = now()
+      WHERE id = v_item.product_id;
+    END LOOP;
+    NEW.inventory_deducted := false;
+  END IF;
+
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_order_inventory_sync ON public.orders;
+CREATE TRIGGER trg_order_inventory_sync
+  BEFORE UPDATE OF status ON public.orders
+  FOR EACH ROW
+  EXECUTE FUNCTION public.sync_order_inventory();
+
+CREATE OR REPLACE FUNCTION public.get_customer_debt_summary(p_customer_id uuid)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_credit_limit numeric(12, 2) := 0;
+  v_unpaid_invoices_total numeric(12, 2) := 0;
+  v_unpaid_orders_total numeric(12, 2) := 0;
+  v_total_debt numeric(12, 2) := 0;
+  v_remaining_credit numeric(12, 2) := 0;
+  v_is_exceeded boolean := false;
+BEGIN
+  SELECT COALESCE(credit_limit, 0)
+  INTO v_credit_limit
+  FROM public.customers
+  WHERE id = p_customer_id;
+
+  SELECT COALESCE(SUM(total_amount), 0)
+  INTO v_unpaid_invoices_total
+  FROM public.invoices i
+  JOIN public.orders o ON o.id = i.order_id
+  WHERE o.customer_id = p_customer_id
+    AND i.status IN ('draft', 'issued');
+
+  SELECT COALESCE(SUM(o.total_amount), 0)
+  INTO v_unpaid_orders_total
+  FROM public.orders o
+  WHERE o.customer_id = p_customer_id
+    AND o.status IN ('confirmed', 'shipped')
+    AND NOT EXISTS (
+      SELECT 1 FROM public.invoices inv WHERE inv.order_id = o.id
+    );
+
+  v_total_debt := v_unpaid_invoices_total + v_unpaid_orders_total;
+
+  IF v_credit_limit > 0 THEN
+    v_remaining_credit := v_credit_limit - v_total_debt;
+    v_is_exceeded := (v_total_debt > v_credit_limit);
+  ELSE
+    v_remaining_credit := 0;
+    v_is_exceeded := false;
+  END IF;
+
+  RETURN jsonb_build_object(
+    'customer_id', p_customer_id,
+    'credit_limit', v_credit_limit,
+    'total_debt', v_total_debt,
+    'unpaid_invoices_debt', v_unpaid_invoices_total,
+    'unbilled_orders_debt', v_unpaid_orders_total,
+    'remaining_credit', v_remaining_credit,
+    'is_exceeded', v_is_exceeded
+  );
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.get_customer_debt_summary(uuid) TO authenticated, service_role;
+
+CREATE TABLE IF NOT EXISTS public.tenant_einvoice_configs (
+  id uuid PRIMARY KEY DEFAULT uuid_generate_v4(),
+  tenant_id uuid NOT NULL REFERENCES public.tenants(id) ON DELETE CASCADE,
+  provider text DEFAULT 'misa' NOT NULL,
+  tax_code text NOT NULL,
+  app_id text,
+  username text NOT NULL,
+  password_hash text NOT NULL,
+  invoice_template_code text DEFAULT '1/001' NOT NULL,
+  invoice_series text DEFAULT 'C24TML' NOT NULL,
+  esign_type text DEFAULT 'hsm_cloud' NOT NULL,
+  esign_serial text,
+  is_sandbox boolean DEFAULT true NOT NULL,
+  created_at timestamptz DEFAULT now() NOT NULL,
+  updated_at timestamptz DEFAULT now() NOT NULL,
+  UNIQUE(tenant_id, provider)
+);
+
+CREATE OR REPLACE FUNCTION public.get_user_tenant_id()
+RETURNS uuid
+LANGUAGE sql STABLE SECURITY DEFINER
+AS $$
+  SELECT public.tenant_id();
+$$;
+
+ALTER TABLE public.tenant_einvoice_configs ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Tenant users can view their own einvoice config" ON public.tenant_einvoice_configs;
+CREATE POLICY "Tenant users can view their own einvoice config"
+  ON public.tenant_einvoice_configs FOR SELECT
+  TO authenticated
+  USING (tenant_id = public.tenant_id());
+
+DROP POLICY IF EXISTS "Tenant managers can insert their own einvoice config" ON public.tenant_einvoice_configs;
+CREATE POLICY "Tenant managers can insert their own einvoice config"
+  ON public.tenant_einvoice_configs FOR INSERT
+  TO authenticated
+  WITH CHECK (tenant_id = public.tenant_id());
+
+DROP POLICY IF EXISTS "Tenant managers can update their own einvoice config" ON public.tenant_einvoice_configs;
+CREATE POLICY "Tenant managers can update their own einvoice config"
+  ON public.tenant_einvoice_configs FOR UPDATE
+  TO authenticated
+  USING (tenant_id = public.tenant_id());
+
+DROP POLICY IF EXISTS "Tenant managers can delete their own einvoice config" ON public.tenant_einvoice_configs;
+CREATE POLICY "Tenant managers can delete their own einvoice config"
+  ON public.tenant_einvoice_configs FOR DELETE
+  TO authenticated
+  USING (tenant_id = public.tenant_id());
+
+NOTIFY pgrst, 'reload schema';
+

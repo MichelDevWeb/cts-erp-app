@@ -30,6 +30,8 @@ export interface Database {
         Row: {
           id: string
           name: string
+          business_type: string | null
+          widget_modules: any | null
           is_locked: boolean
           locked_at: string | null
           locked_reason: string | null
@@ -39,6 +41,8 @@ export interface Database {
         Insert: {
           id?: string
           name: string
+          business_type?: string | null
+          widget_modules?: any | null
           is_locked?: boolean
           locked_at?: string | null
           locked_reason?: string | null
@@ -48,6 +52,8 @@ export interface Database {
         Update: {
           id?: string
           name?: string
+          business_type?: string | null
+          widget_modules?: any | null
           is_locked?: boolean
           locked_at?: string | null
           locked_reason?: string | null
@@ -192,34 +198,102 @@ export interface Database {
           created_at?: string
         }
       }
-      customers: {
+      product_categories: {
         Row: {
           id: string
           tenant_id: string
+          code: string
           name: string
-          email: string | null
-          phone: string | null
-          address: string | null
+          description: string | null
+          icon: string | null
+          sort_order: number
+          is_active: boolean
           created_at: string
           updated_at: string
         }
         Insert: {
           id?: string
           tenant_id: string
+          code: string
           name: string
-          email?: string | null
-          phone?: string | null
-          address?: string | null
+          description?: string | null
+          icon?: string | null
+          sort_order?: number
+          is_active?: boolean
           created_at?: string
           updated_at?: string
         }
         Update: {
           id?: string
           tenant_id?: string
+          code?: string
           name?: string
+          description?: string | null
+          icon?: string | null
+          sort_order?: number
+          is_active?: boolean
+          created_at?: string
+          updated_at?: string
+        }
+      }
+      customers: {
+        Row: {
+          id: string
+          tenant_id: string
+          code: string | null
+          name: string
+          business_type: string | null
+          email: string | null
+          phone: string | null
+          address: string | null
+          google_maps_url: string | null
+          latitude: number | null
+          longitude: number | null
+          avatar_url: string | null
+          contact_person: string | null
+          delivery_notes: string | null
+          credit_limit: number
+          tax_id: string | null
+          created_at: string
+          updated_at: string
+        }
+        Insert: {
+          id?: string
+          tenant_id: string
+          code?: string | null
+          name: string
+          business_type?: string | null
           email?: string | null
           phone?: string | null
           address?: string | null
+          google_maps_url?: string | null
+          latitude?: number | null
+          longitude?: number | null
+          avatar_url?: string | null
+          contact_person?: string | null
+          delivery_notes?: string | null
+          credit_limit?: number
+          tax_id?: string | null
+          created_at?: string
+          updated_at?: string
+        }
+        Update: {
+          id?: string
+          tenant_id?: string
+          code?: string | null
+          name?: string
+          business_type?: string | null
+          email?: string | null
+          phone?: string | null
+          address?: string | null
+          google_maps_url?: string | null
+          latitude?: number | null
+          longitude?: number | null
+          avatar_url?: string | null
+          contact_person?: string | null
+          delivery_notes?: string | null
+          credit_limit?: number
+          tax_id?: string | null
           created_at?: string
           updated_at?: string
         }
@@ -228,11 +302,19 @@ export interface Database {
         Row: {
           id: string
           tenant_id: string
+          category_id: string | null
           sku: string
           name: string
           description: string | null
           unit: string
           price: number
+          cost_price: number
+          stock_quantity: number
+          min_stock_level: number
+          weight_kg: number
+          origin: string | null
+          images: string[]
+          specifications: Json
           is_active: boolean
           created_at: string
           updated_at: string
@@ -240,11 +322,19 @@ export interface Database {
         Insert: {
           id?: string
           tenant_id: string
+          category_id?: string | null
           sku: string
           name: string
           description?: string | null
           unit?: string
           price?: number
+          cost_price?: number
+          stock_quantity?: number
+          min_stock_level?: number
+          weight_kg?: number
+          origin?: string | null
+          images?: string[]
+          specifications?: Json
           is_active?: boolean
           created_at?: string
           updated_at?: string
@@ -252,11 +342,19 @@ export interface Database {
         Update: {
           id?: string
           tenant_id?: string
+          category_id?: string | null
           sku?: string
           name?: string
           description?: string | null
           unit?: string
           price?: number
+          cost_price?: number
+          stock_quantity?: number
+          min_stock_level?: number
+          weight_kg?: number
+          origin?: string | null
+          images?: string[]
+          specifications?: Json
           is_active?: boolean
           created_at?: string
           updated_at?: string
@@ -271,6 +369,14 @@ export interface Database {
           status: OrderStatus
           order_date: string
           total_amount: number
+          total_weight_kg: number
+          suggested_vehicle_type: string | null
+          delivery_address: string | null
+          delivery_maps_url: string | null
+          contact_phone: string | null
+          delivery_date: string | null
+          curfew_notes: string | null
+          inventory_deducted: boolean
           notes: string | null
           created_by: string | null
           created_at: string
@@ -284,6 +390,14 @@ export interface Database {
           status?: OrderStatus
           order_date?: string
           total_amount?: number
+          total_weight_kg?: number
+          suggested_vehicle_type?: string | null
+          delivery_address?: string | null
+          delivery_maps_url?: string | null
+          contact_phone?: string | null
+          delivery_date?: string | null
+          curfew_notes?: string | null
+          inventory_deducted?: boolean
           notes?: string | null
           created_by?: string | null
           created_at?: string
@@ -297,6 +411,14 @@ export interface Database {
           status?: OrderStatus
           order_date?: string
           total_amount?: number
+          total_weight_kg?: number
+          suggested_vehicle_type?: string | null
+          delivery_address?: string | null
+          delivery_maps_url?: string | null
+          contact_phone?: string | null
+          delivery_date?: string | null
+          curfew_notes?: string | null
+          inventory_deducted?: boolean
           notes?: string | null
           created_by?: string | null
           created_at?: string
@@ -311,6 +433,8 @@ export interface Database {
           quantity: number
           unit_price: number
           line_total: number
+          weight_kg: number
+          notes: string | null
           created_at: string
           updated_at: string
         }
@@ -320,6 +444,8 @@ export interface Database {
           product_id: string
           quantity?: number
           unit_price: number
+          weight_kg?: number
+          notes?: string | null
           created_at?: string
           updated_at?: string
         }
@@ -329,6 +455,8 @@ export interface Database {
           product_id?: string
           quantity?: number
           unit_price?: number
+          weight_kg?: number
+          notes?: string | null
           created_at?: string
           updated_at?: string
         }
@@ -344,6 +472,18 @@ export interface Database {
           due_date: string | null
           total_amount: number
           notes: string | null
+          einvoice_provider: string | null
+          einvoice_status: string | null
+          einvoice_series: string | null
+          einvoice_number: string | null
+          einvoice_lookup_code: string | null
+          einvoice_pdf_url: string | null
+          einvoice_xml_url: string | null
+          buyer_tax_id: string | null
+          buyer_company_name: string | null
+          buyer_address: string | null
+          tax_rate: number
+          tax_amount: number
           created_at: string
           updated_at: string
         }
@@ -357,6 +497,18 @@ export interface Database {
           due_date?: string | null
           total_amount?: number
           notes?: string | null
+          einvoice_provider?: string | null
+          einvoice_status?: string | null
+          einvoice_series?: string | null
+          einvoice_number?: string | null
+          einvoice_lookup_code?: string | null
+          einvoice_pdf_url?: string | null
+          einvoice_xml_url?: string | null
+          buyer_tax_id?: string | null
+          buyer_company_name?: string | null
+          buyer_address?: string | null
+          tax_rate?: number
+          tax_amount?: number
           created_at?: string
           updated_at?: string
         }
@@ -370,6 +522,18 @@ export interface Database {
           due_date?: string | null
           total_amount?: number
           notes?: string | null
+          einvoice_provider?: string | null
+          einvoice_status?: string | null
+          einvoice_series?: string | null
+          einvoice_number?: string | null
+          einvoice_lookup_code?: string | null
+          einvoice_pdf_url?: string | null
+          einvoice_xml_url?: string | null
+          buyer_tax_id?: string | null
+          buyer_company_name?: string | null
+          buyer_address?: string | null
+          tax_rate?: number
+          tax_amount?: number
           created_at?: string
           updated_at?: string
         }
@@ -386,6 +550,17 @@ export interface Database {
           shipped_at: string | null
           delivered_at: string | null
           notes: string | null
+          driver_name: string | null
+          driver_phone: string | null
+          vehicle_type: string | null
+          license_plate: string | null
+          pickup_address: string | null
+          delivery_address: string | null
+          delivery_maps_url: string | null
+          total_weight_kg: number
+          public_tracking_token: string | null
+          proof_of_delivery_image: string | null
+          signature_url: string | null
           created_at: string
           updated_at: string
         }
@@ -400,6 +575,17 @@ export interface Database {
           shipped_at?: string | null
           delivered_at?: string | null
           notes?: string | null
+          driver_name?: string | null
+          driver_phone?: string | null
+          vehicle_type?: string | null
+          license_plate?: string | null
+          pickup_address?: string | null
+          delivery_address?: string | null
+          delivery_maps_url?: string | null
+          total_weight_kg?: number
+          public_tracking_token?: string | null
+          proof_of_delivery_image?: string | null
+          signature_url?: string | null
           created_at?: string
           updated_at?: string
         }
@@ -414,6 +600,105 @@ export interface Database {
           shipped_at?: string | null
           delivered_at?: string | null
           notes?: string | null
+          driver_name?: string | null
+          driver_phone?: string | null
+          vehicle_type?: string | null
+          license_plate?: string | null
+          pickup_address?: string | null
+          delivery_address?: string | null
+          delivery_maps_url?: string | null
+          total_weight_kg?: number
+          public_tracking_token?: string | null
+          proof_of_delivery_image?: string | null
+          signature_url?: string | null
+          created_at?: string
+          updated_at?: string
+        }
+      }
+      shipment_events: {
+        Row: {
+          id: string
+          shipment_id: string
+          status: string
+          title: string
+          description: string | null
+          location_name: string | null
+          latitude: number | null
+          longitude: number | null
+          event_time: string
+          created_by: string | null
+        }
+        Insert: {
+          id?: string
+          shipment_id: string
+          status: string
+          title: string
+          description?: string | null
+          location_name?: string | null
+          latitude?: number | null
+          longitude?: number | null
+          event_time?: string
+          created_by?: string | null
+        }
+        Update: {
+          id?: string
+          shipment_id?: string
+          status?: string
+          title?: string
+          description?: string | null
+          location_name?: string | null
+          latitude?: number | null
+          longitude?: number | null
+          event_time?: string
+          created_by?: string | null
+        }
+      }
+      tenant_einvoice_configs: {
+        Row: {
+          id: string
+          tenant_id: string
+          provider: string
+          tax_code: string
+          app_id: string | null
+          username: string
+          password_hash: string
+          invoice_template_code: string
+          invoice_series: string
+          esign_type: string
+          esign_serial: string | null
+          is_sandbox: boolean
+          created_at: string
+          updated_at: string
+        }
+        Insert: {
+          id?: string
+          tenant_id: string
+          provider?: string
+          tax_code: string
+          app_id?: string | null
+          username: string
+          password_hash: string
+          invoice_template_code?: string
+          invoice_series?: string
+          esign_type?: string
+          esign_serial?: string | null
+          is_sandbox?: boolean
+          created_at?: string
+          updated_at?: string
+        }
+        Update: {
+          id?: string
+          tenant_id?: string
+          provider?: string
+          tax_code?: string
+          app_id?: string | null
+          username?: string
+          password_hash?: string
+          invoice_template_code?: string
+          invoice_series?: string
+          esign_type?: string
+          esign_serial?: string | null
+          is_sandbox?: boolean
           created_at?: string
           updated_at?: string
         }
@@ -512,3 +797,4 @@ export type OrderItem = Database['public']['Tables']['order_items']['Row']
 export type Invoice = Database['public']['Tables']['invoices']['Row']
 export type Shipment = Database['public']['Tables']['shipments']['Row']
 export type SystemSetting = Database['public']['Tables']['system_settings']['Row']
+export type TenantEInvoiceConfig = Database['public']['Tables']['tenant_einvoice_configs']['Row']
