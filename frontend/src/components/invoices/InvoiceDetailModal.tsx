@@ -81,28 +81,10 @@ export function InvoiceDetailModal({
     if (!invoiceId || !invoice) return
     try {
       setPublishingMisa(true)
-      const orderItems = (invoice.order?.order_items || []).map((item: any) => ({
-        itemName: item.product?.name || 'Than thành phẩm',
-        unitName: item.product?.unit || 'Bao',
-        quantity: Number(item.quantity) || 1,
-        unitPrice: Number(item.unit_price) || 0,
-        amount: (Number(item.quantity) || 1) * (Number(item.unit_price) || 0),
-        taxRate: Number(invoice.tax_rate) || 8,
-      }))
-
+      // Máy chủ tự đọc số tiền, người mua và dòng hàng từ database
       const res = await publishEInvoiceToMisa({
         invoiceId: invoice.id,
-        orderId: invoice.order_id,
-        invoiceNumber: invoice.invoice_number,
-        buyerCompanyName: invoice.buyer_company_name || invoice.order?.customer?.name || 'Khách hàng',
-        buyerTaxId: invoice.buyer_tax_id || invoice.order?.customer?.tax_id || null,
-        buyerAddress: invoice.buyer_address || invoice.order?.customer?.address || null,
         buyerEmail: invoice.order?.customer?.email || null,
-        totalAmount: Number(invoice.total_amount) || 0,
-        taxRate: Number(invoice.tax_rate) || 8,
-        taxAmount: Number(invoice.tax_amount) || 0,
-        notes: invoice.notes || null,
-        items: orderItems.length > 0 ? orderItems : undefined,
       })
 
       toast.success(res.message || 'Đã ký số và phát hành HĐĐT MISA thành công!')
@@ -149,7 +131,7 @@ export function InvoiceDetailModal({
       footer={
         <div className="flex items-center justify-between w-full">
           <div className="flex flex-wrap items-center gap-2">
-            {invoice?.einvoice_status !== 'issued' && invoice?.status !== 'void' && invoice?.status !== 'cancelled' && (
+            {!['issued', 'processing', 'cancelled'].includes(invoice?.einvoice_status || '') && invoice?.status !== 'void' && (
               <Button
                 variant="default"
                 size="sm"
@@ -231,6 +213,17 @@ export function InvoiceDetailModal({
         </div>
       ) : (
         <div className="space-y-6 text-foreground print:p-0">
+          {invoice.einvoice_status === 'failed' && invoice.einvoice_last_error && (
+            <div className="rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-xs text-destructive print:hidden">
+              <p className="font-semibold">Phát hành HĐĐT thất bại — hóa đơn CHƯA được gửi lên cơ quan Thuế.</p>
+              <p className="mt-1 break-words">{invoice.einvoice_last_error}</p>
+            </div>
+          )}
+          {invoice.einvoice_status === 'processing' && (
+            <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-700 dark:text-amber-400 print:hidden">
+              Hóa đơn đang được phát hành trên MISA. Nếu trạng thái này kéo dài, hãy đối soát trên cổng MISA trước khi thao tác tiếp.
+            </div>
+          )}
           {/* Paper-like VAT Invoice Container */}
           <div className="border border-border rounded-xl p-6 bg-card/50 shadow-xs space-y-6 print:border-none print:p-0">
             {/* Header: Company & Invoice Title */}

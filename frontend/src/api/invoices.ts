@@ -1,4 +1,5 @@
 import { supabase } from './supabaseClient'
+import { assertDeleted } from './deleteGuard'
 import type { Database } from '@/types/database.types'
 
 type InvoiceInsert = Database['public']['Tables']['invoices']['Insert']
@@ -94,23 +95,25 @@ export async function createInvoice(invoiceData: Omit<InvoiceInsert, 'tenant_id'
 }
 
 export async function deleteInvoice(id: string): Promise<boolean> {
-  const { error } = await supabase
+  const { error, count } = await supabase
     .from('invoices')
-    .delete()
+    .delete({ count: 'exact' })
     .eq('id', id)
 
   if (error) throw error
+  assertDeleted(count, 1)
   return true
 }
 
 export async function deleteInvoices(ids: string[]): Promise<boolean> {
   if (ids.length === 0) return true
-  const { error } = await supabase
+  const { error, count } = await supabase
     .from('invoices')
-    .delete()
+    .delete({ count: 'exact' })
     .in('id', ids)
 
   if (error) throw error
+  assertDeleted(count, ids.length)
   return true
 }
 

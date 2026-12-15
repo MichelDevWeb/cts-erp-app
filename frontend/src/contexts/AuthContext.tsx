@@ -27,6 +27,8 @@ export interface UseAuthReturn extends AuthState {
   isGuest: boolean
   isAdmin: boolean
   isStaff: boolean
+  /** Quản lý doanh nghiệp hoặc quản trị hệ thống: được xóa dữ liệu, cấu hình HĐĐT */
+  isManager: boolean
   hasTenant: boolean
   sessionTimeoutMinutes: number
   signIn: (email: string, password: string) => Promise<{ error: AuthError | null; profile?: ProfileWithTenant | null }>
@@ -492,6 +494,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const isGuest = state.profile !== null && role === 'guest'
   const isAdmin = state.profile !== null && role === 'admin'
   const isStaff = state.profile !== null && role === 'staff'
+  const isManager = state.profile !== null && (role === 'manager' || role === 'admin')
   const hasTenant = tenantId !== null
 
   const isLoading = !state.initialized || state.loading || state.profileLoading
@@ -507,6 +510,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     isGuest,
     isAdmin,
     isStaff,
+    isManager,
     hasTenant,
     sessionTimeoutMinutes,
     signIn,

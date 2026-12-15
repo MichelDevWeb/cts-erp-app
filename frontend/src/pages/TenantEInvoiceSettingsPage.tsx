@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { useAuth } from '@/hooks/useAuth'
 import { useNavigate } from 'react-router-dom'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -29,6 +30,7 @@ import type { TenantEInvoiceConfig } from '@/types/database.types'
 
 export function TenantEInvoiceSettingsPage() {
   const navigate = useNavigate()
+  const { isManager: canEdit } = useAuth()
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [testing, setTesting] = useState(false)
@@ -44,7 +46,9 @@ export function TenantEInvoiceSettingsPage() {
   const [taxCode, setTaxCode] = useState<string>('')
   const [appId, setAppId] = useState<string>('')
   const [username, setUsername] = useState<string>('')
-  const [passwordHash, setPasswordHash] = useState<string>('')
+  // Mật khẩu mới (không bao giờ tải mật khẩu đã lưu về trình duyệt)
+  const [password, setPassword] = useState<string>('')
+  const [hasSavedPassword, setHasSavedPassword] = useState<boolean>(false)
   const [invoiceTemplateCode, setInvoiceTemplateCode] = useState<string>('1/001')
   const [invoiceSeries, setInvoiceSeries] = useState<string>('C26TML')
   const [esignType, setEsignType] = useState<'hsm_cloud' | 'usb_token'>('hsm_cloud')
@@ -64,7 +68,8 @@ export function TenantEInvoiceSettingsPage() {
         setTaxCode(config.tax_code || '')
         setAppId(config.app_id || '')
         setUsername(config.username || '')
-        setPasswordHash(config.password_hash || '')
+        setPassword('')
+        setHasSavedPassword(Boolean(config.password_secret_id))
         setInvoiceTemplateCode(config.invoice_template_code || '1/001')
         setInvoiceSeries(config.invoice_series || 'C26TML')
         setEsignType((config.esign_type as any) || 'hsm_cloud')
@@ -80,25 +85,34 @@ export function TenantEInvoiceSettingsPage() {
 
   const handleSave = async (e?: React.FormEvent) => {
     if (e) e.preventDefault()
+    if (!canEdit) {
+      toast.error('Chỉ quản lý doanh nghiệp mới được thay đổi cấu hình hóa đơn điện tử')
+      return
+    }
     if (!taxCode.trim()) {
       toast.error('Vui lòng nhập Mã số thuế doanh nghiệp')
+      return
+    }
+    if (!password && !hasSavedPassword) {
+      toast.error('Vui lòng nhập mật khẩu tài khoản meInvoice')
       return
     }
 
     try {
       setSaving(true)
-      await saveTenantEInvoiceConfig({
+      const saved = await saveTenantEInvoiceConfig({
         provider,
         is_sandbox: isSandbox,
         tax_code: taxCode.trim(),
         app_id: appId.trim() || null,
         username: username.trim(),
-        password_hash: passwordHash,
         invoice_template_code: invoiceTemplateCode.trim() || '1/001',
         invoice_series: invoiceSeries.trim() || 'C26TML',
         esign_type: esignType,
         esign_serial: esignSerial.trim() || null,
-      })
+      }, password || undefined)
+      setPassword('')
+      setHasSavedPassword(Boolean(saved?.password_secret_id))
       toast.success('Đã lưu cấu hình MISA meInvoice & eSign thành công!')
     } catch (err: any) {
       console.error(err)
@@ -124,7 +138,7 @@ export function TenantEInvoiceSettingsPage() {
       const res = await testMisaConnection({
         tax_code: taxCode,
         username,
-        password_hash: passwordHash,
+        password: password || undefined,
         app_id: appId,
         is_sandbox: isSandbox,
       })
@@ -174,7 +188,7 @@ export function TenantEInvoiceSettingsPage() {
               variant="outline"
               size="sm"
               onClick={handleTestConnection}
-              disabled={testing || loading}
+              disabled={testing || loading || !canEdit}
               className="gap-2 text-xs"
             >
               {testing ? (
@@ -188,7 +202,7 @@ export function TenantEInvoiceSettingsPage() {
               type="button"
               size="sm"
               onClick={() => handleSave()}
-              disabled={saving || loading}
+              disabled={saving || loading || !canEdit}
               className="gap-2 bg-primary text-primary-foreground"
             >
               {saving ? (
@@ -356,11 +370,15 @@ export function TenantEInvoiceSettingsPage() {
                   </label>
                   <Input
                     type="password"
-                    placeholder="••••••••••••"
-                    value={passwordHash}
-                    onChange={(e) => setPasswordHash(e.target.value)}
+                    autoComplete="new-password"
+                    placeholder={hasSavedPassword ? 'Đã lưu an toàn — để trống nếu không đổi' : 'Nhập mật khẩu meInvoice'}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
                     className="text-sm"
                   />
+                  <p className="mt-1 text-[11px] text-muted-foreground">
+                    Mật khẩu được mã hóa trong Supabase Vault và không bao giờ hiển thị lại.
+                  </p>
                 </div>
               </div>
             </CardContent>

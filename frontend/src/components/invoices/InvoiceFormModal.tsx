@@ -245,7 +245,6 @@ export function InvoiceFormModal({
         tax_amount: taxAmount,
         einvoice_provider: provider,
         einvoice_series: einvoiceSeries,
-        einvoice_status: autoSignMisa ? 'issued' : 'not_issued',
         issue_date: issueDate,
         due_date: dueDate || null,
         status: 'issued',
@@ -257,22 +256,12 @@ export function InvoiceFormModal({
         try {
           const pubRes = await publishEInvoiceToMisa({
             invoiceId: created.id,
-            orderId: selectedOrderId || null,
-            invoiceNumber,
-            buyerCompanyName: buyerCompanyName.trim(),
-            buyerTaxId: buyerTaxId.trim() || null,
-            buyerAddress: buyerAddress.trim() || null,
             buyerEmail: buyerEmail.trim() || null,
-            totalAmount: grandTotal,
-            taxRate,
-            taxAmount,
-            notes: notes || null,
-            items: mappedOrderItems.length > 0 ? mappedOrderItems : undefined,
           })
           toast.success(pubRes.message || 'Phát hành HĐĐT MISA thành công!')
         } catch (pubErr: any) {
           console.warn('E-Invoice issuance error:', pubErr)
-          toast.warning(`Đã tạo hóa đơn nội bộ, ký số MISA tạm thời: ${pubErr.message || 'Không thể kết nối'}`)
+          toast.warning(`Đã lưu hóa đơn nội bộ nhưng CHƯA phát hành HĐĐT: ${pubErr.message || 'Không thể kết nối MISA'}. Bạn có thể phát hành lại từ chi tiết hóa đơn.`)
         }
       } else {
         toast.success('Lập hóa đơn thành công!')

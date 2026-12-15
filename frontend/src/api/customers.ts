@@ -1,4 +1,5 @@
 import { supabase } from './supabaseClient'
+import { assertDeleted } from './deleteGuard'
 import type { Database } from '@/types/database.types'
 
 export type Customer = Database['public']['Tables']['customers']['Row']
@@ -102,12 +103,13 @@ export async function updateCustomer(id: string, updates: CustomerUpdate): Promi
  * Xóa khách hàng
  */
 export async function deleteCustomer(id: string): Promise<boolean> {
-  const { error } = await supabase
+  const { error, count } = await supabase
     .from('customers')
-    .delete()
+    .delete({ count: 'exact' })
     .eq('id', id)
 
   if (error) throw error
+  assertDeleted(count, 1)
   return true
 }
 
@@ -116,12 +118,13 @@ export async function deleteCustomer(id: string): Promise<boolean> {
  */
 export async function deleteCustomers(ids: string[]): Promise<boolean> {
   if (ids.length === 0) return true
-  const { error } = await supabase
+  const { error, count } = await supabase
     .from('customers')
-    .delete()
+    .delete({ count: 'exact' })
     .in('id', ids)
 
   if (error) throw error
+  assertDeleted(count, ids.length)
   return true
 }
 

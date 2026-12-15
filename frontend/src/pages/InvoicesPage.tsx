@@ -98,7 +98,7 @@ export function InvoicesPage() {
   const totalCount = invoices.length
   const unpaidCount = invoices.filter((i) => i.status === 'draft' || i.status === 'issued').length
   const paidCount = invoices.filter((i) => i.status === 'paid').length
-  const cancelledCount = invoices.filter((i) => i.status === 'cancelled').length
+  const cancelledCount = invoices.filter((i) => i.status === 'cancelled' || i.status === 'void').length
   const totalAmount = invoices.reduce((acc, cur) => acc + (cur.total_amount || 0), 0)
   const issuedEinvoices = invoices.filter((inv) => inv.einvoice_status === 'issued').length
 
@@ -118,7 +118,7 @@ export function InvoicesPage() {
     } else if (statusTab === 'paid') {
       matchesStatus = inv.status === 'paid'
     } else if (statusTab === 'cancelled') {
-      matchesStatus = inv.status === 'cancelled'
+      matchesStatus = inv.status === 'cancelled' || inv.status === 'void'
     }
 
     return matchesSearch && matchesProvider && matchesStatus
@@ -177,6 +177,7 @@ export function InvoicesPage() {
       case 'draft':
         return <Badge variant="outline" className="bg-muted text-muted-foreground border-border text-[10px] px-1.5 py-0.5">Bản nháp</Badge>
       case 'cancelled':
+      case 'void':
         return <Badge className="bg-destructive/10 text-destructive border-destructive/20 text-[10px] px-1.5 py-0.5">Đã hủy</Badge>
       default:
         return <Badge variant="secondary" className="text-[10px] px-1.5 py-0.5">{status}</Badge>
@@ -504,7 +505,7 @@ export function InvoicesPage() {
                         <td className="px-3 py-1.5 text-right whitespace-nowrap">
                           <div className="flex items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
                             {/* 1-Click Payment Confirmation */}
-                            {inv.status !== 'paid' && inv.status !== 'cancelled' && (
+                            {inv.status !== 'paid' && inv.status !== 'cancelled' && inv.status !== 'void' && (
                               <TableActionIconButton
                                 icon={<CreditCard className="h-3.5 w-3.5" />}
                                 label="Xác nhận đã thu đủ tiền hóa đơn"
@@ -552,7 +553,7 @@ export function InvoicesPage() {
                                   Thanh Toán & Chứng Từ
                                 </DropdownMenuLabel>
 
-                                {inv.status !== 'paid' && inv.status !== 'cancelled' && (
+                                {inv.status !== 'paid' && inv.status !== 'cancelled' && inv.status !== 'void' && (
                                   <DropdownMenuItem
                                     onClick={(e) => handleQuickPayment(inv, e)}
                                     className="cursor-pointer gap-2 py-1.5 text-emerald-600 focus:text-emerald-700"
