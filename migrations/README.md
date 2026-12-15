@@ -23,7 +23,9 @@ migrations/
 ├── 007_shipments_live_tracking_enhancements.sql        # (Lịch sử) Bổ sung public token tra cứu & storage bucket proof
 ├── 008_orders_curfew_notes.sql                         # (Lịch sử) Bổ sung cột lưu ý cấm tải đơn hàng
 ├── 010_fix_tenant_isolation_and_widget_permissions.sql # (Quan trọng) Khắc phục rò rỉ dữ liệu đa tenant & sửa lỗi lưu widget modules
-└── 011_commercial_features_and_einvoice_configs.sql     # (Mới) Tự động trừ/hoàn tồn kho, tính nợ khách hàng & bảng cấu hình MISA meInvoice
+├── 011_commercial_features_and_einvoice_configs.sql     # Tự động trừ/hoàn tồn kho, tính nợ khách hàng & bảng cấu hình MISA meInvoice
+├── 012_p0_security_hardening.sql                       # (BẮT BUỘC) Vá bảo mật P0: phân quyền theo vai trò, Vault cho mật khẩu MISA, RPC tạo đơn, token tracking
+└── tests/                                              # Bộ test bảo mật chạy trên PostgreSQL cục bộ (run_local.sh)
 ```
 
 ---
@@ -65,3 +67,41 @@ Khi chỉnh sửa hoặc viết migration mới, lưu ý tuân thủ đúng th�
 11. `invoices` (tham chiếu `tenants`, `orders`)
 12. `shipments` (tham chiếu `tenants`, `orders`)
 13. `shipment_events` (tham chiếu `shipments`, `profiles`)
+
+
+---
+
+## 4. Migration 012 – Vá Bảo Mật P0 (BẮT BUỘC)
+
+**Đã có database đang chạy:** chạy `012_p0_security_hardening.sql` trong Supabase SQL Editor (chạy lại nhiều lần vẫn an toàn).
+**Cài mới:** `consolidated/00_full_schema_fresh_install.sql` đã bao gồm 012.
+
+### Thay đổi chính
+| Vấn đề | Cách xử lý |
+| :--- | :--- |
+| Người dùng tự sửa `profiles.role`/`tenant_id` (tự lên `admin`, nhảy sang công ty khác) | Trigger `trg_00_profiles_guard` chặn mọi thay đổi vai trò/doanh nghiệp/phiên từ trình duyệt (trừ admin) |
+| Nhân viên tự mở khóa công ty bị khóa | Trigger `trg_00_tenants_guard`; chỉ `manager` được sửa thông tin công ty |
+| Không phân quyền theo vai trò | Xóa dữ liệu (đơn, khách, sản phẩm, hóa đơn, chuyến xe, danh mục) chỉ dành cho `manager`/`admin`. Người tạo công ty giờ là `manager` (dữ liệu cũ được nâng cấp tự động) |
+| Mật khẩu MISA lưu dạng chữ, mọi nhân viên đọc được | Chuyển sang **Supabase Vault** (mã hóa). Cột `password_hash` bị xóa. Lưu qua RPC `save_einvoice_config` (chỉ manager); chỉ `service_role` đọc được qua `get_einvoice_credentials` |
+| Trình duyệt tự đánh dấu hóa đơn "đã phát hành", số HĐ giả | Trigger `trg_00_invoices_guard`: các cột `einvoice_*` chỉ máy chủ (Edge Function) được ghi; HĐĐT đã phát hành không sửa/xóa được, chỉ được đánh dấu đã thanh toán |
+| Tạo đơn 2 request, tổng tiền do client tính, số đơn ngẫu nhiên | RPC `create_order_with_items` (1 giao dịch, tính tổng trên server, số đơn `DH-YYYYMMDD-0001` tuần tự theo công ty). Trình duyệt không còn quyền INSERT trực tiếp `orders`/`order_items` |
+| Xóa đơn đã trừ kho làm mất tồn | Trigger hoàn tồn kho khi xóa đơn |
+| Token tra cứu sinh bằng `Math.random()`, lộ SĐT/địa chỉ khách | Token sinh trong DB (2×UUIDv4, 244 bit). RPC công khai chỉ trả trường cần thiết, link hết hạn 7 ngày sau giao |
+| Ai cũng tạo được thông báo cho người khác; khách vãng lai upload file | Siết policy `notifications` và bucket `delivery-proofs` |
+
+### Sau khi chạy migration: triển khai lại Edge Function
+```bash
+supabase functions deploy misa-einvoice
+```
+```bash
+supabase secrets set ALLOWED_ORIGINS=https://erp.cua-ban.vn
+```
+- Edge Function giờ **bắt buộc đăng nhập**, tự lấy doanh nghiệp/vai trò từ DB và tự đọc mật khẩu MISA từ Vault.
+- **Không còn chế độ giả lập**: nếu MISA không trả về số hóa đơn thật, hóa đơn ở trạng thái `failed` kèm `einvoice_last_error`.
+- Đường dẫn API MISA (`/api/v2/auth/token`, `/api/v2/invoices/publish`, `/api/v2/invoices/cancel`) và tên trường phản hồi (`InvNo`, `TransactionID`, `PdfUrl`…) giữ nguyên như bản trước. **Cần đối chiếu lại với tài liệu MISA meInvoice chính thức** trước khi chạy Production; có thể đổi base URL bằng `MISA_SANDBOX_BASE_URL` / `MISA_PRODUCTION_BASE_URL`.
+
+### Chạy bộ test bảo mật cục bộ
+```bash
+PGHOST=localhost PGUSER=postgres ./migrations/tests/run_local.sh
+```
+Các dòng `ERROR` trong kết quả là thao tác tấn công bị chặn đúng (hiện có 17), các dòng `OK`/`expect` là thao tác hợp lệ.

@@ -1,8 +1,8 @@
 import { supabase } from './supabaseClient'
+import { assertDeleted } from './deleteGuard'
 import type { Database } from '@/types/database.types'
 
 type OrderInsert = Database['public']['Tables']['orders']['Insert']
-type OrderItemInsert = Database['public']['Tables']['order_items']['Insert']
 
 export async function getOrders() {
   try {
@@ -86,8 +86,27 @@ export async function getOrderById(id: string) {
   }
 }
 
+/**
+ * Tạo đơn hàng qua RPC `create_order_with_items`:
+ *  - Đơn và dòng hàng được ghi trong MỘT giao dịch (không còn đơn "mồ côi").
+ *  - Tổng tiền / tổng khối lượng do máy chủ tính từ dòng hàng.
+ *  - Số đơn tuần tự theo doanh nghiệp (DH-YYYYMMDD-0001), không trùng.
+ *  - Khách hàng & sản phẩm được kiểm tra thuộc đúng doanh nghiệp.
+ * Các trường tổng tiền / số đơn / tenant gửi từ trình duyệt sẽ bị bỏ qua.
+ */
 export async function createOrder(
-  orderData: Omit<OrderInsert, 'tenant_id'> & { tenant_id?: string },
+  orderData: Pick<
+    OrderInsert,
+    | 'customer_id'
+    | 'status'
+    | 'order_date'
+    | 'suggested_vehicle_type'
+    | 'delivery_address'
+    | 'delivery_maps_url'
+    | 'contact_phone'
+    | 'delivery_date'
+    | 'notes'
+  > & { curfew_notes?: string | null; [key: string]: unknown },
   items: Array<{
     product_id: string
     quantity: number
@@ -98,97 +117,30 @@ export async function createOrder(
     notes?: string
   }>
 ) {
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) throw new Error('Not authenticated')
+  const { data, error } = await supabase.rpc('create_order_with_items', {
+    p_order: {
+      customer_id: orderData.customer_id,
+      status: orderData.status === 'confirmed' ? 'confirmed' : 'draft',
+      order_date: orderData.order_date ?? null,
+      suggested_vehicle_type: orderData.suggested_vehicle_type ?? null,
+      delivery_address: orderData.delivery_address ?? null,
+      delivery_maps_url: orderData.delivery_maps_url ?? null,
+      contact_phone: orderData.contact_phone ?? null,
+      delivery_date: orderData.delivery_date ?? null,
+      notes: orderData.notes ?? null,
+      curfew_notes: orderData.curfew_notes ?? null,
+    },
+    p_items: items.map((item) => ({
+      product_id: item.product_id,
+      quantity: item.quantity,
+      unit_price: item.unit_price,
+      weight_kg: item.total_weight_kg ?? (item.weight_kg_each != null ? item.weight_kg_each * item.quantity : null),
+      notes: item.notes || null,
+    })),
+  })
 
-  const { data: profile } = await supabase
-    .from('profiles')
-    .select('tenant_id')
-    .eq('id', user.id)
-    .single()
-
-  const tenantId = orderData.tenant_id || profile?.tenant_id
-  if (!tenantId) throw new Error('No tenant found')
-
-  // Generate order number if not present: DH-YYYYMMDD-XXXX
-  const todayStr = new Date().toISOString().slice(0, 10).replace(/-/g, '')
-  const randomSuffix = Math.floor(1000 + Math.random() * 9000)
-  const orderNumber = orderData.order_number || `DH-${todayStr}-${randomSuffix}`
-
-  // 1. Insert order
-  let orderResult: any = null
-  const { data: order, error: orderError } = await supabase
-    .from('orders')
-    .insert({
-      ...orderData,
-      tenant_id: tenantId,
-      order_number: orderNumber,
-      created_by: user.id,
-    })
-    .select()
-    .single()
-
-  if (orderError) {
-    if (orderError.message?.includes('column') && orderError.message?.includes('schema cache')) {
-      console.warn('Orders insert failed schema cache, attempting fallback with base columns:', orderError)
-      const { data: fallbackOrder, error: fallbackOrderError } = await supabase
-        .from('orders')
-        .insert({
-          tenant_id: tenantId,
-          customer_id: orderData.customer_id,
-          order_number: orderNumber,
-          status: orderData.status || 'draft',
-          order_date: orderData.order_date,
-          total_amount: orderData.total_amount,
-          notes: orderData.notes,
-          created_by: user.id,
-        })
-        .select()
-        .single()
-      if (fallbackOrderError) throw fallbackOrderError
-      orderResult = fallbackOrder
-    } else {
-      throw orderError
-    }
-  } else {
-    orderResult = order
-  }
-
-  // 2. Insert order items
-  if (items && items.length > 0) {
-    const itemsToInsert = items.map((item) => {
-      const itemWeight = item.total_weight_kg ?? ((item.weight_kg_each || 0) * item.quantity)
-      return {
-        order_id: orderResult.id,
-        product_id: item.product_id,
-        quantity: item.quantity,
-        unit_price: item.unit_price,
-        weight_kg: itemWeight,
-        notes: item.notes || null,
-      }
-    })
-
-    const { error: itemsError } = await supabase
-      .from('order_items')
-      .insert(itemsToInsert)
-
-    if (itemsError) {
-      console.warn('First insert order_items failed, attempting fallback with core columns:', itemsError)
-      const fallbackItems = items.map((item) => ({
-        order_id: orderResult.id,
-        product_id: item.product_id,
-        quantity: item.quantity,
-        unit_price: item.unit_price,
-      }))
-      const { error: fallbackError } = await supabase
-        .from('order_items')
-        .insert(fallbackItems)
-
-      if (fallbackError) throw fallbackError
-    }
-  }
-
-  return orderResult
+  if (error) throw new Error(error.message)
+  return data
 }
 
 export async function updateOrderStatus(
@@ -207,23 +159,25 @@ export async function updateOrderStatus(
 }
 
 export async function deleteOrder(id: string) {
-  const { error } = await supabase
+  const { error, count } = await supabase
     .from('orders')
-    .delete()
+    .delete({ count: 'exact' })
     .eq('id', id)
 
   if (error) throw error
+  assertDeleted(count, 1)
   return true
 }
 
 export async function deleteOrders(ids: string[]) {
   if (ids.length === 0) return true
-  const { error } = await supabase
+  const { error, count } = await supabase
     .from('orders')
-    .delete()
+    .delete({ count: 'exact' })
     .in('id', ids)
 
   if (error) throw error
+  assertDeleted(count, ids.length)
   return true
 }
 

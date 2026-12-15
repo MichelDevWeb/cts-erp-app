@@ -1,4 +1,5 @@
 import { supabase } from './supabaseClient'
+import { assertDeleted } from './deleteGuard'
 import type { Database } from '@/types/database.types'
 
 type ShipmentInsert = Database['public']['Tables']['shipments']['Insert']
@@ -68,42 +69,24 @@ export async function getShipmentById(id: string) {
  * Sử dụng Secure RPC Stored Procedure get_public_tracking_shipment để ngăn ngừa rò rỉ dữ liệu
  */
 export async function getShipmentByToken(token: string) {
-  try {
-    const { data: rpcData, error: rpcError } = await (supabase.rpc as any)('get_public_tracking_shipment', {
-      p_token: token,
-    })
+  // Chỉ dùng RPC: người xem công khai (anon) không có quyền đọc bảng shipments.
+  // RPC trả về dữ liệu tối thiểu và trả null khi mã sai hoặc link đã hết hạn.
+  const { data: rpcData, error: rpcError } = await supabase.rpc('get_public_tracking_shipment', {
+    p_token: token,
+  })
 
-    if (!rpcError && rpcData && rpcData.shipment) {
-      if (Array.isArray(rpcData.events) && rpcData.shipment.id) {
-        _cachedEventsByShipmentId[rpcData.shipment.id] = rpcData.events
-      }
-      return {
-        ...rpcData.shipment,
-        order: rpcData.order,
-      }
-    }
-  } catch (rpcErr) {
-    console.warn('get_public_tracking_shipment RPC failed, fallback to direct query:', rpcErr)
+  if (rpcError) throw rpcError
+  if (!rpcData || !rpcData.shipment) {
+    throw new Error('Mã tra cứu không hợp lệ hoặc đường dẫn đã hết hạn')
   }
 
-  // Fallback direct table query
-  const { data, error } = await supabase
-    .from('shipments')
-    .select(`
-      *,
-      order:orders(
-        id,
-        order_number,
-        total_amount,
-        total_weight_kg,
-        customer:customers(id, name, phone, address, google_maps_url)
-      )
-    `)
-    .eq('public_tracking_token', token)
-    .single()
-
-  if (error) throw error
-  return data
+  if (Array.isArray(rpcData.events) && rpcData.shipment.id) {
+    _cachedEventsByShipmentId[rpcData.shipment.id] = rpcData.events
+  }
+  return {
+    ...rpcData.shipment,
+    order: rpcData.order,
+  }
 }
 
 /**
@@ -293,16 +276,14 @@ export async function createShipment(shipmentData: Omit<ShipmentInsert, 'tenant_
   const randomSuffix = Math.floor(1000 + Math.random() * 9000)
   const shipmentNumber = shipmentData.shipment_number || `GH-${todayStr}-${randomSuffix}`
 
-  // Tạo token ngẫu nhiên 32 ký tự
-  const trackingToken = Math.random().toString(36).substring(2) + Math.random().toString(36).substring(2)
-
   const payload: any = {
     ...shipmentData,
     tenant_id: tenantId,
     shipment_number: shipmentNumber,
     status: shipmentData.status || 'pending',
-    public_tracking_token: trackingToken,
   }
+  // Mã tra cứu công khai do database sinh (CSPRNG), không gửi từ trình duyệt
+  delete payload.public_tracking_token
 
   const { data, error } = await supabase
     .from('shipments')
@@ -326,23 +307,25 @@ export async function createShipment(shipmentData: Omit<ShipmentInsert, 'tenant_
 }
 
 export async function deleteShipment(id: string): Promise<boolean> {
-  const { error } = await supabase
+  const { error, count } = await supabase
     .from('shipments')
-    .delete()
+    .delete({ count: 'exact' })
     .eq('id', id)
 
   if (error) throw error
+  assertDeleted(count, 1)
   return true
 }
 
 export async function deleteShipments(ids: string[]): Promise<boolean> {
   if (ids.length === 0) return true
-  const { error } = await supabase
+  const { error, count } = await supabase
     .from('shipments')
-    .delete()
+    .delete({ count: 'exact' })
     .in('id', ids)
 
   if (error) throw error
+  assertDeleted(count, ids.length)
   return true
 }
 

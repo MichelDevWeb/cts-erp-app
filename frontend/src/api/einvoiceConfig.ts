@@ -2,27 +2,17 @@ import { supabase } from './supabaseClient'
 import type { TenantEInvoiceConfig } from '@/types/database.types'
 
 /**
- * Lấy cấu hình hóa đơn điện tử MISA của tenant hiện tại
+ * Lấy cấu hình hóa đơn điện tử MISA của doanh nghiệp hiện tại.
+ * Bảng này không còn chứa mật khẩu: mật khẩu nằm trong Supabase Vault,
+ * `password_secret_id` khác null nghĩa là đã lưu mật khẩu.
+ * RLS tự giới hạn theo doanh nghiệp của người dùng.
  */
-export async function getTenantEInvoiceConfig(
-  forcedTenantId?: string
-): Promise<TenantEInvoiceConfig | null> {
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) throw new Error('Not authenticated')
-
-  const { data: profile } = await supabase
-    .from('profiles')
-    .select('tenant_id')
-    .eq('id', user.id)
-    .single()
-
-  const tenantId = forcedTenantId || profile?.tenant_id
-  if (!tenantId) return null
-
+export async function getTenantEInvoiceConfig(): Promise<TenantEInvoiceConfig | null> {
   const { data, error } = await supabase
     .from('tenant_einvoice_configs')
     .select('*')
-    .eq('tenant_id', tenantId)
+    .order('updated_at', { ascending: false })
+    .limit(1)
     .maybeSingle()
 
   if (error) {
@@ -32,59 +22,32 @@ export async function getTenantEInvoiceConfig(
   return data
 }
 
+export type EInvoiceConfigInput = Pick<
+  TenantEInvoiceConfig,
+  | 'provider'
+  | 'tax_code'
+  | 'app_id'
+  | 'username'
+  | 'invoice_template_code'
+  | 'invoice_series'
+  | 'esign_type'
+  | 'esign_serial'
+  | 'is_sandbox'
+>
+
 /**
- * Lưu hoặc cập nhật cấu hình hóa đơn điện tử MISA
+ * Lưu cấu hình hóa đơn điện tử MISA (chỉ quản lý doanh nghiệp).
+ * @param password Mật khẩu meInvoice mới; bỏ trống để giữ mật khẩu đã lưu.
  */
 export async function saveTenantEInvoiceConfig(
-  configData: Partial<TenantEInvoiceConfig>
+  config: EInvoiceConfigInput,
+  password?: string
 ): Promise<TenantEInvoiceConfig> {
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) throw new Error('Not authenticated')
+  const { data, error } = await supabase.rpc('save_einvoice_config', {
+    p_config: config,
+    p_password: password || null,
+  })
 
-  const { data: profile } = await supabase
-    .from('profiles')
-    .select('tenant_id')
-    .eq('id', user.id)
-    .single()
-
-  const tenantId = configData.tenant_id || profile?.tenant_id
-  if (!tenantId) throw new Error('No tenant found')
-
-  const existing = await getTenantEInvoiceConfig(tenantId)
-
-  if (existing) {
-    const { data, error } = await supabase
-      .from('tenant_einvoice_configs')
-      .update({
-        ...configData,
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', existing.id)
-      .select()
-      .single()
-
-    if (error) throw error
-    return data
-  } else {
-    const { data, error } = await supabase
-      .from('tenant_einvoice_configs')
-      .insert({
-        tenant_id: tenantId,
-        provider: configData.provider || 'misa',
-        tax_code: configData.tax_code || '',
-        app_id: configData.app_id || null,
-        username: configData.username || '',
-        password_hash: configData.password_hash || '',
-        invoice_template_code: configData.invoice_template_code || '1/001',
-        invoice_series: configData.invoice_series || 'C24TML',
-        esign_type: configData.esign_type || 'hsm_cloud',
-        esign_serial: configData.esign_serial || null,
-        is_sandbox: configData.is_sandbox ?? true,
-      })
-      .select()
-      .single()
-
-    if (error) throw error
-    return data
-  }
+  if (error) throw new Error(error.message)
+  return data as TenantEInvoiceConfig
 }

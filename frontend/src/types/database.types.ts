@@ -10,7 +10,7 @@ export type Json =
   | Json[]
 
 // Updated roles: admin, guest, staff, customer
-export type UserRole = 'admin' | 'guest' | 'staff' | 'customer'
+export type UserRole = 'admin' | 'manager' | 'staff' | 'guest' | 'customer'
 export type OrderStatus = 'draft' | 'confirmed' | 'shipped' | 'completed' | 'canceled'
 export type InvoiceStatus = 'draft' | 'issued' | 'paid' | 'void'
 export type ShipmentStatus = 'pending' | 'in_transit' | 'delivered'
@@ -479,6 +479,8 @@ export interface Database {
           einvoice_lookup_code: string | null
           einvoice_pdf_url: string | null
           einvoice_xml_url: string | null
+          einvoice_issued_at: string | null
+          einvoice_last_error: string | null
           buyer_tax_id: string | null
           buyer_company_name: string | null
           buyer_address: string | null
@@ -504,6 +506,8 @@ export interface Database {
           einvoice_lookup_code?: string | null
           einvoice_pdf_url?: string | null
           einvoice_xml_url?: string | null
+          einvoice_issued_at?: string | null
+          einvoice_last_error?: string | null
           buyer_tax_id?: string | null
           buyer_company_name?: string | null
           buyer_address?: string | null
@@ -529,6 +533,8 @@ export interface Database {
           einvoice_lookup_code?: string | null
           einvoice_pdf_url?: string | null
           einvoice_xml_url?: string | null
+          einvoice_issued_at?: string | null
+          einvoice_last_error?: string | null
           buyer_tax_id?: string | null
           buyer_company_name?: string | null
           buyer_address?: string | null
@@ -661,7 +667,7 @@ export interface Database {
           tax_code: string
           app_id: string | null
           username: string
-          password_hash: string
+          password_secret_id: string | null
           invoice_template_code: string
           invoice_series: string
           esign_type: string
@@ -677,7 +683,7 @@ export interface Database {
           tax_code: string
           app_id?: string | null
           username: string
-          password_hash: string
+          password_secret_id?: string | null
           invoice_template_code?: string
           invoice_series?: string
           esign_type?: string
@@ -693,7 +699,7 @@ export interface Database {
           tax_code?: string
           app_id?: string | null
           username?: string
-          password_hash?: string
+          password_secret_id?: string | null
           invoice_template_code?: string
           invoice_series?: string
           esign_type?: string

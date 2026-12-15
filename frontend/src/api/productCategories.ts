@@ -1,4 +1,5 @@
 import { supabase } from './supabaseClient'
+import { assertDeleted } from './deleteGuard'
 import type { Database } from '@/types/database.types'
 
 export type ProductCategory = Database['public']['Tables']['product_categories']['Row']
@@ -75,11 +76,12 @@ export async function updateProductCategory(id: string, updates: ProductCategory
  * Xóa loại sản phẩm
  */
 export async function deleteProductCategory(id: string) {
-  const { error } = await supabase
+  const { error, count } = await supabase
     .from('product_categories')
-    .delete()
+    .delete({ count: 'exact' })
     .eq('id', id)
 
   if (error) throw error
+  assertDeleted(count, 1)
   return true
 }
