@@ -45,6 +45,9 @@ interface MisaCredentials {
   invoice_template_code: string
   esign_type: string
   esign_serial: string | null
+  // Người bán (tenant_einvoice_configs.legal_name / legal_address, migration 013)
+  legal_name: string | null
+  legal_address: string | null
 }
 
 class HttpError extends Error {
@@ -124,6 +127,8 @@ async function loadCredentials(admin: SupabaseClient, tenantId: string): Promise
     invoice_template_code: str(data.invoice_template_code) || '1/001',
     esign_type: str(data.esign_type) || 'hsm_cloud',
     esign_serial: str(data.esign_serial) || null,
+    legal_name: str(data.legal_name) || null,
+    legal_address: str(data.legal_address) || null,
   }
 }
 
@@ -192,6 +197,8 @@ async function testConnection(admin: SupabaseClient, caller: Caller, body: any) 
     invoice_template_code: stored?.invoice_template_code ?? '1/001',
     esign_type: stored?.esign_type ?? 'hsm_cloud',
     esign_serial: stored?.esign_serial ?? null,
+    legal_name: stored?.legal_name ?? null,
+    legal_address: stored?.legal_address ?? null,
   }
 
   await getMisaAccessToken(creds)
@@ -288,6 +295,12 @@ async function publishInvoice(admin: SupabaseClient, caller: Caller, body: any) 
       InvTemplateNo: creds.invoice_template_code,
       InvSeries: creds.invoice_series,
       InvDate: new Date().toISOString().slice(0, 10),
+      // Người bán: lấy theo doanh nghiệp đang phát hành, không bao giờ hardcode.
+      // MISA cũng có thông tin người bán theo tài khoản đã đăng ký; gửi kèm để
+      // đối chiếu. Trường trống bị bỏ khỏi JSON (undefined).
+      SellerTaxCode: creds.tax_code,
+      SellerLegalName: creds.legal_name ?? undefined,
+      SellerAddress: creds.legal_address ?? undefined,
       BuyerLegalName: invoice.buyer_company_name,
       BuyerTaxCode: invoice.buyer_tax_id || '',
       BuyerAddress: invoice.buyer_address || '',

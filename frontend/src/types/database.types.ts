@@ -673,6 +673,8 @@ export interface Database {
           esign_type: string
           esign_serial: string | null
           is_sandbox: boolean
+          legal_name: string | null
+          legal_address: string | null
           created_at: string
           updated_at: string
         }
@@ -689,6 +691,8 @@ export interface Database {
           esign_type?: string
           esign_serial?: string | null
           is_sandbox?: boolean
+          legal_name?: string | null
+          legal_address?: string | null
           created_at?: string
           updated_at?: string
         }
@@ -705,6 +709,8 @@ export interface Database {
           esign_type?: string
           esign_serial?: string | null
           is_sandbox?: boolean
+          legal_name?: string | null
+          legal_address?: string | null
           created_at?: string
           updated_at?: string
         }

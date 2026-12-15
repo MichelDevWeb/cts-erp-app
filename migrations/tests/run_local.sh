@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Chạy schema + migration 012 + bộ test bảo mật trên một PostgreSQL cục bộ (16+).
+# Chạy schema (đã gồm 012, 013) + bộ test bảo mật 012 và test 013 trên một PostgreSQL cục bộ (16+).
 # Cách dùng:  PGHOST=... PGPORT=... PGUSER=postgres ./migrations/tests/run_local.sh
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -11,3 +11,4 @@ psql -q -v ON_ERROR_STOP=1 -d "$DB" -f migrations/tests/supabase_stubs.sql
 sed '/CREATE EXTENSION IF NOT EXISTS supabase_vault/d' migrations/consolidated/00_full_schema_fresh_install.sql \
   | psql -q -v ON_ERROR_STOP=1 -d "$DB" 2>&1 | grep -v -i notice || true
 psql -q -d "$DB" -f migrations/tests/012_p0_security_test.sql 2>&1 | grep -v -i notice
+psql -q -d "$DB" -f migrations/tests/013_tenant_legal_info_test.sql 2>&1 | grep -v -i notice

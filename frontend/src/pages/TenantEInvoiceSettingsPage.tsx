@@ -21,6 +21,7 @@ import {
   Radio,
   FileCode,
   LayoutTemplate,
+  Building2,
 } from 'lucide-react'
 import { PageContainer, PageHeader } from '@/components/layout/page'
 import { getTenantEInvoiceConfig, saveTenantEInvoiceConfig } from '@/api/einvoiceConfig'
@@ -53,6 +54,9 @@ export function TenantEInvoiceSettingsPage() {
   const [invoiceSeries, setInvoiceSeries] = useState<string>('C26TML')
   const [esignType, setEsignType] = useState<'hsm_cloud' | 'usb_token'>('hsm_cloud')
   const [esignSerial, setEsignSerial] = useState<string>('')
+  // Thông tin người bán in trên hóa đơn GTGT
+  const [legalName, setLegalName] = useState<string>('')
+  const [legalAddress, setLegalAddress] = useState<string>('')
 
   useEffect(() => {
     loadConfig()
@@ -74,6 +78,8 @@ export function TenantEInvoiceSettingsPage() {
         setInvoiceSeries(config.invoice_series || 'C26TML')
         setEsignType((config.esign_type as any) || 'hsm_cloud')
         setEsignSerial(config.esign_serial || '')
+        setLegalName(config.legal_name || '')
+        setLegalAddress(config.legal_address || '')
       }
     } catch (err) {
       console.error('Error loading einvoice config:', err)
@@ -110,6 +116,8 @@ export function TenantEInvoiceSettingsPage() {
         invoice_series: invoiceSeries.trim() || 'C26TML',
         esign_type: esignType,
         esign_serial: esignSerial.trim() || null,
+        legal_name: legalName.trim() || null,
+        legal_address: legalAddress.trim() || null,
       }, password || undefined)
       setPassword('')
       setHasSavedPassword(Boolean(saved?.password_secret_id))
@@ -242,6 +250,50 @@ export function TenantEInvoiceSettingsPage() {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Cột Trái: Form thông tin cấu hình (2 cột) */}
         <div className="lg:col-span-2 space-y-6">
+          {/* Card 0: Thông tin người bán in trên hóa đơn GTGT */}
+          <Card>
+            <CardHeader className="pb-4">
+              <CardTitle className="text-base font-semibold flex items-center gap-2">
+                <Building2 className="h-4 w-4 text-primary" />
+                Thông Tin Người Bán Trên Hóa Đơn
+              </CardTitle>
+              <CardDescription className="text-xs">
+                Ghi đúng như Giấy chứng nhận đăng ký doanh nghiệp. Hiển thị ở phần "Đơn vị bán hàng" trên hóa đơn GTGT.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div>
+                <label className="text-xs font-semibold text-foreground block mb-1.5">
+                  Tên Doanh Nghiệp (Tên Pháp Lý)
+                </label>
+                <Input
+                  placeholder="VD: CÔNG TY TNHH THƯƠNG MẠI ABC"
+                  value={legalName}
+                  onChange={(e) => setLegalName(e.target.value)}
+                  maxLength={400}
+                  disabled={!canEdit}
+                  className="text-sm"
+                />
+              </div>
+              <div>
+                <label className="text-xs font-semibold text-foreground block mb-1.5">
+                  Địa Chỉ Trụ Sở
+                </label>
+                <Input
+                  placeholder="VD: Số 1 Đường A, Phường B, Quận C, TP. Hồ Chí Minh"
+                  value={legalAddress}
+                  onChange={(e) => setLegalAddress(e.target.value)}
+                  maxLength={400}
+                  disabled={!canEdit}
+                  className="text-sm"
+                />
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                Mã số thuế người bán lấy từ ô <strong>Mã Số Thuế Doanh Nghiệp</strong> bên dưới.
+              </p>
+            </CardContent>
+          </Card>
+
           {/* Card 1: Chế độ môi trường & Tài khoản meInvoice */}
           <Card>
             <CardHeader className="pb-4">

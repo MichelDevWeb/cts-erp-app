@@ -25,6 +25,7 @@ migrations/
 ├── 010_fix_tenant_isolation_and_widget_permissions.sql # (Quan trọng) Khắc phục rò rỉ dữ liệu đa tenant & sửa lỗi lưu widget modules
 ├── 011_commercial_features_and_einvoice_configs.sql     # Tự động trừ/hoàn tồn kho, tính nợ khách hàng & bảng cấu hình MISA meInvoice
 ├── 012_p0_security_hardening.sql                       # (BẮT BUỘC) Vá bảo mật P0: phân quyền theo vai trò, Vault cho mật khẩu MISA, RPC tạo đơn, token tracking
+├── 013_tenant_legal_info.sql                           # Tên & địa chỉ pháp lý người bán theo từng doanh nghiệp (in trên hóa đơn GTGT)
 └── tests/                                              # Bộ test bảo mật chạy trên PostgreSQL cục bộ (run_local.sh)
 ```
 
@@ -105,3 +106,15 @@ supabase secrets set ALLOWED_ORIGINS=https://erp.cua-ban.vn
 PGHOST=localhost PGUSER=postgres ./migrations/tests/run_local.sh
 ```
 Các dòng `ERROR` trong kết quả là thao tác tấn công bị chặn đúng (hiện có 17), các dòng `OK`/`expect` là thao tác hợp lệ.
+
+---
+
+## 5. Migration 013 – Thông Tin Người Bán Theo Doanh Nghiệp
+
+**Đã có database đang chạy (đã chạy 012):** chạy `013_tenant_legal_info.sql` (chạy lại vẫn an toàn).
+**Cài mới:** `consolidated/00_full_schema_fresh_install.sql` đã bao gồm 013.
+
+- Thêm cột `legal_name`, `legal_address` vào `tenant_einvoice_configs` (cạnh `tax_code` đã có).
+- `save_einvoice_config` nhận thêm 2 khóa này; client cũ không gửi khóa thì giá trị đã lưu được giữ nguyên.
+- Không tự điền dữ liệu cũ: mẫu hóa đơn hiện "Chưa cấu hình thông tin người bán" cho tới khi quản lý nhập tại **Cài đặt > Hóa đơn MISA**.
+- Triển khai lại Edge Function để gửi `SellerTaxCode` / `SellerLegalName` / `SellerAddress` sang MISA: `supabase functions deploy misa-einvoice`.

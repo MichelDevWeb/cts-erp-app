@@ -33,6 +33,8 @@ export type EInvoiceConfigInput = Pick<
   | 'esign_type'
   | 'esign_serial'
   | 'is_sandbox'
+  | 'legal_name'
+  | 'legal_address'
 >
 
 /**

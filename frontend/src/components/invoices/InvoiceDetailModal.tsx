@@ -8,6 +8,7 @@ import {
   ExternalLink,
   FileCode,
   Loader2,
+  AlertTriangle,
 } from 'lucide-react'
 import { Modal } from '@/components/ui/modal'
 import { Button } from '@/components/ui/button'
@@ -15,6 +16,9 @@ import { Badge } from '@/components/ui/badge'
 import { useToast } from '@/hooks/useToast'
 import { getInvoiceById, updateInvoiceStatus } from '@/api/invoices'
 import { publishEInvoiceToMisa } from '@/api/einvoiceService'
+import { getTenantEInvoiceConfig } from '@/api/einvoiceConfig'
+import { useAuth } from '@/hooks/useAuth'
+import type { TenantEInvoiceConfig } from '@/types/database.types'
 
 interface InvoiceDetailModalProps {
   invoiceId: string | null
@@ -34,6 +38,9 @@ export function InvoiceDetailModal({
   const [loading, setLoading] = useState(false)
   const [updating, setUpdating] = useState(false)
   const [publishingMisa, setPublishingMisa] = useState(false)
+  const { tenantName } = useAuth()
+  // Người bán = doanh nghiệp hiện tại (RLS giới hạn theo tenant)
+  const [seller, setSeller] = useState<TenantEInvoiceConfig | null>(null)
 
   useEffect(() => {
     if (isOpen && invoiceId) {
@@ -46,8 +53,12 @@ export function InvoiceDetailModal({
   const loadDetail = async (id: string) => {
     try {
       setLoading(true)
-      const data = await getInvoiceById(id)
+      const [data, sellerConfig] = await Promise.all([
+        getInvoiceById(id),
+        getTenantEInvoiceConfig(),
+      ])
       setInvoice(data)
+      setSeller(sellerConfig)
     } catch (err: any) {
       console.error('Failed to load invoice:', err)
       toast.error(err.message || 'Không thể tải chi tiết hóa đơn', {
@@ -111,6 +122,11 @@ export function InvoiceDetailModal({
         return <Badge variant="secondary">{status}</Badge>
     }
   }
+
+  const sellerName = seller?.legal_name?.trim() || ''
+  const sellerTaxCode = seller?.tax_code?.trim() || ''
+  const sellerAddress = seller?.legal_address?.trim() || ''
+  const sellerConfigured = Boolean(sellerName && sellerTaxCode && sellerAddress)
 
   const subtotal = invoice
     ? Math.round((invoice.total_amount || 0) - (invoice.tax_amount || 0))
@@ -229,13 +245,27 @@ export function InvoiceDetailModal({
             {/* Header: Company & Invoice Title */}
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-b pb-4">
               <div className="space-y-1">
-                <div className="flex items-center gap-2">
-                  <span className="font-extrabold text-lg tracking-tight text-primary">CTS COAL LOGISTICS</span>
-                  <Badge variant="outline" className="text-[10px] font-mono">ERP</Badge>
-                </div>
-                <p className="text-xs font-semibold text-foreground">CÔNG TY TNHH TM DV VẬN TẢI & NĂNG LƯỢNG CTS</p>
-                <p className="text-[11px] text-muted-foreground">Mã số thuế: <span className="font-mono font-medium text-foreground">0315892348</span></p>
-                <p className="text-[11px] text-muted-foreground">Địa chỉ: Kho than Cảng Khánh Hội, Phường 18, Quận 4, TP. Hồ Chí Minh</p>
+                {tenantName && (
+                  <span className="font-extrabold text-lg tracking-tight text-primary">{tenantName}</span>
+                )}
+                {sellerConfigured ? (
+                  <>
+                    <p className="text-xs font-semibold text-foreground uppercase">{sellerName}</p>
+                    <p className="text-[11px] text-muted-foreground">Mã số thuế: <span className="font-mono font-medium text-foreground">{sellerTaxCode}</span></p>
+                    <p className="text-[11px] text-muted-foreground">Địa chỉ: {sellerAddress}</p>
+                  </>
+                ) : (
+                  <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-[11px] text-amber-700 dark:text-amber-300 space-y-0.5">
+                    <p className="font-semibold flex items-center gap-1">
+                      <AlertTriangle className="h-3.5 w-3.5" />
+                      Chưa cấu hình thông tin người bán
+                    </p>
+                    <p>Tên đơn vị: {sellerName || '—'}</p>
+                    <p>Mã số thuế: <span className="font-mono">{sellerTaxCode || '—'}</span></p>
+                    <p>Địa chỉ: {sellerAddress || '—'}</p>
+                    <p className="italic print:hidden">Quản lý doanh nghiệp cập nhật tại Cài đặt &gt; Hóa đơn MISA.</p>
+                  </div>
+                )}
               </div>
 
               <div className="text-left sm:text-right space-y-1 sm:min-w-[200px]">
